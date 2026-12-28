@@ -6,7 +6,13 @@ import { DatabaseSync } from "node:sqlite";
 import { Server } from "socket.io";
 import { create, join, act, reveal, view } from "./src/game.mjs";
 const port = Number(process.env.PORT || 3000);
-const lan = Object.values(networkInterfaces())
+const lan = Object.entries(networkInterfaces())
+  .sort(
+    ([a], [b]) =>
+      Number(/wi-?fi|wlan|беспровод/i.test(b)) -
+      Number(/wi-?fi|wlan|беспровод/i.test(a)),
+  )
+  .map(([, addresses]) => addresses)
   .flat()
   .filter((x) => !x.internal && x.family === "IPv4")
   .sort(
@@ -24,6 +30,7 @@ const http = createServer(async (req, res) => {
     "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
   );
   if (path === "/lan") {
+    res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify(lan));
     return;
   }
