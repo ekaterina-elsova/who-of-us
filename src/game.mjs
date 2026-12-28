@@ -1,3 +1,4 @@
+import { withPacks } from "./packs.mjs";
 import { randomUUID, randomInt } from "node:crypto";
 import { problem, valid } from "./questions.mjs";
 function check(ok, msg = "Действие недоступно") {
@@ -12,6 +13,7 @@ function shuffle(a) {
   return a;
 }
 export function create(c, code) {
+  c = withPacks(c);
   const err = problem(c);
   check(!err, err);
   const ms = c.ms.filter((m) => m !== 1),
@@ -20,11 +22,18 @@ export function create(c, code) {
   for (let i = 0; ms.length && i < c.n; i++) {
     const m = ms[i % ms.length],
       left = pool.filter((x) => x.m === m);
+    const tiers = [0, 1].filter((k) => c.adult?.[k] === true);
     const x =
+      left.find(
+        (t) =>
+          tiers.length &&
+          t.tier === tiers[i % tiers.length] &&
+          i < tiers.length,
+      ) ||
       left.find((x) => x.common === (i % 2 === (c.individual ? 1 : 0))) ||
       left[0];
     pool.splice(pool.indexOf(x), 1);
-    plan.push(x.common ? x : { m });
+    plan.push(x.common ? x : { m, tier: x.tier });
   }
   return {
     code,
@@ -68,7 +77,7 @@ export function join(r, key, a) {
     x.q
       ? x
       : pool.splice(
-          pool.findIndex((y) => y.m === x.m),
+          pool.findIndex((y) => y.m === x.m && y.tier === x.tier),
           1,
         )[0],
   );
@@ -80,7 +89,7 @@ export function join(r, key, a) {
     photo: a.photo || "",
     tasks,
     answers: tasks.map(() => []),
-    ready: !tasks.length,
+    ready: !tasks.length && !r.c.gallery,
     score: 0,
     used: false,
   };
@@ -91,6 +100,10 @@ export function join(r, key, a) {
 function start(r, pair) {
   const ps = r.players,
     c = r.c;
+  check(
+    !c.gallery || (ps.length >= 3 && ps.every((p) => p.snap)),
+    "Для фотораунда нужно минимум три игрока и фото от каждого",
+  );
   check(
     ps.some((p) => p.key === r.host) &&
       ps.length >= 2 &&
@@ -112,11 +125,16 @@ function start(r, pair) {
         q,
         author: p.id,
         story: m === 0 ? a[0] : "",
-        options: m === 0 ? ids : shuffle(m === 3 ? a : options),
+        options:
+          m === 4
+            ? ["Да", "Нет"]
+            : m === 0
+              ? ids
+              : shuffle(m === 3 ? a : options),
         correct: m === 0 ? p.id : m === 3 ? a[2] : a[0],
       });
     });
-  if (ps.length >= 3)
+  if (c.gallery && ps.length >= 3)
     for (const p of ps)
       if (p.snap)
         queue.push({
@@ -128,7 +146,9 @@ function start(r, pair) {
           author: p.id,
         });
   if (c.ms.includes(1))
-    for (const t of shuffle(c.bank.filter((x) => x.m === 1)).slice(0, c.polls))
+    for (const t of shuffle(c.bank.filter((x) => x.m === 1))
+      .sort((a, b) => Number(b.tier != null) - Number(a.tier != null))
+      .slice(0, c.polls))
       queue.push({ m: 1, q: t.q, options: ids });
   check(queue.length, "Для историй нужен третий участник");
   r.queue = shuffle(queue);
@@ -178,6 +198,7 @@ export function act(r, key, a) {
   check(p);
   if (r.phase === "lobby") {
     if (a.type === "snap") {
+      check(r.c.gallery === true, "Фотораунд выключен");
       check(
         !a.snap ||
           (typeof a.snap === "string" &&
@@ -186,6 +207,7 @@ export function act(r, key, a) {
         "Проверьте размер фото",
       );
       p.snap = a.snap || "";
+      p.ready = !!p.snap && (!p.tasks.length || p.ready);
       return;
     }
     if (a.type === "answers") {
@@ -204,6 +226,7 @@ export function act(r, key, a) {
         "Заполните все поля разными ответами",
       );
       p.answers = a.data;
+      check(!a.ready || !r.c.gallery || p.snap, "Сначала добавьте фото");
       p.ready = !!a.ready;
       return;
     }
@@ -272,6 +295,7 @@ export function view(r, key) {
   if (r.phase === "lobby")
     return {
       ...state,
+      gallery: !!r.c.gallery,
       snap: p?.snap,
       tasks: p?.tasks,
       answers: p?.answers,

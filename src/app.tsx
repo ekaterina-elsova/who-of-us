@@ -1,3 +1,4 @@
+import { levels, withPacks } from "./packs.mjs";
 import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { io } from "socket.io-client";
@@ -122,8 +123,9 @@ function Help() {
           коду. Первый вошедший игрок становится ведущим. Нужно 2–8 игроков.
         </li>
         <li>
-          Выберите персонажа и заполните анкету втайне от друзей. Ведущий тоже
-          играет.
+          В «Да или нет?» угадывайте ответ конкретного игрока. В «Правде или
+          вымысле» ищите ложь. Выберите персонажа и заполните анкету втайне от
+          друзей. Ведущий тоже играет.
         </li>
         <li>
           Когда все готовы, ведущий запускает игру с телефона. До старта можно
@@ -153,14 +155,21 @@ function Help() {
 }
 const initial = {
   title: "Вечеринка",
-  ms: [0, 1, 2, 3],
+  ms: [0, 1, 2, 3, 4],
+  adult: [false, false],
+  gallery: false,
   n: 5,
   polls: 3,
   winter: false,
 };
 function Settings() {
   const [c, set] = state(config || initial),
-    [bank, B] = state(read("bank", defaults)),
+    [bank, B] = state(() => {
+      const bank = read("bank", defaults);
+      return bank.some((t) => t.m === 4)
+        ? bank
+        : [...bank, ...defaults.filter((t) => t.m === 4)];
+    }),
     [edit, E] = state(false),
     [off, O] = state([]),
     [err, F] = state("");
@@ -169,7 +178,7 @@ function Settings() {
     ...c,
     bank: bank.filter((x) => !off.includes(x.cat) && !x.disabled),
   };
-  const error = problem(active);
+  const error = problem(withPacks(active));
   function save(b) {
     store.setItem("bank", JSON.stringify(b));
     B(b);
@@ -203,7 +212,41 @@ function Settings() {
           {m}
         </label>
       ))}
+      <button
+        className="photoToggle"
+        aria-pressed={c.gallery}
+        onClick={() => patch({ gallery: !c.gallery })}
+      >
+        {c.gallery ? "✓ " : ""}Случайное фото из галереи
+      </button>
+      {c.gallery && (
+        <p>
+          От 3 игроков. Каждый добавит один снимок до старта. Для игры только с
+          фото отключите остальные режимы.
+        </p>
+      )}
       <h2>Категории</h2>
+      <div className="row spicy">
+        {levels.map((x, j) => (
+          <button
+            key={x}
+            aria-pressed={c.adult[j]}
+            onClick={() =>
+              patch({ adult: c.adult.map((v, k) => (j === k ? !v : v)) })
+            }
+          >
+            {c.adult[j] ? "✓ " : ""}
+            {x}
+          </button>
+        ))}
+      </div>
+      {c.adult.some(Boolean) && (
+        <p>
+          Только для совершеннолетних.{" "}
+          {c.adult[0] ? "18+ — флирт и свидания. " : ""}
+          {c.adult[1] ? "Жёсткое — секс, ревность и личные признания." : ""}
+        </p>
+      )}
       {[...new Set(bank.map((x) => x.cat))].map((x) => (
         <label key={x}>
           <input
@@ -253,7 +296,8 @@ function Settings() {
         {error ||
           "На четверых примерно " +
             ((c.ms.some((m) => m !== 1) ? 4 * c.n : 0) +
-              (c.ms.includes(1) ? c.polls : 0)) +
+              (c.ms.includes(1) ? c.polls : 0) +
+              (c.gallery ? 4 : 0)) +
             " мин без анкеты и обсуждений"}
       </p>
       <button
@@ -368,7 +412,7 @@ function Editor({ bank, save, close }) {
       <button
         onClick={async () =>
           (await import("./excel")).download(
-            [0, 1, 2, 3].map((m) => defaults.find((t) => t.m === m)),
+            [0, 1, 2, 3, 4].map((m) => defaults.find((t) => t.m === m)),
           )
         }
       >
@@ -650,8 +694,9 @@ function Form({ r }) {
       <progress max={a.length} value={i + 1} />
       <h2>{modes[t.m]}</h2>
       <h1>{t.q}</h1>
-      {t.m === 2
-        ? t.options.map((o) => (
+      {t.m === 3 && <p>Напишите два правдивых ответа и один выдуманный.</p>}
+      {t.m === 2 || t.m === 4
+        ? (t.m === 4 ? ["Да", "Нет"] : t.options).map((o) => (
             <button
               key={o}
               aria-pressed={a[i][0] === o}
@@ -724,16 +769,17 @@ function Board({ r }) {
 function Lobby({ r }) {
   const me = r.players.find((p) => p.id === r.me);
   if (!display && !me) return <Profile r={r} />;
-  if (!display && !me.ready)
+  if (me && r.gallery && !r.snap)
     return (
       <>
-        <Form r={r} />
+        <h1>Чьё это фото?</h1>
         <Gallery r={r} send={send} notify={notify} />
       </>
     );
+  if (me && !me.ready) return <Form r={r} />;
   const pair = r.pair && r.players.length === 2,
     can =
-      r.players.length > 1 &&
+      r.players.length >= (r.gallery ? 3 : 2) &&
       r.players.every((p) => p.ready) &&
       !(pair && r.only);
   return (
@@ -742,7 +788,7 @@ function Lobby({ r }) {
       {r.display && (
         <p>Сканируйте QR-код телефоном. Первый игрок станет ведущим.</p>
       )}
-      {r.me && <Gallery r={r} send={send} notify={notify} />}
+      {r.me && r.gallery && <Gallery r={r} send={send} notify={notify} />}
       <Invite r={r} />
       <h2>
         Готовы {r.players.filter((p) => p.ready).length} из {r.players.length}
@@ -751,13 +797,15 @@ function Lobby({ r }) {
       {r.host ? (
         <>
           <p>
-            {pair
-              ? r.only
-                ? "Для историй нужен третий игрок"
-                : "Вдвоём играем без угадывания автора"
-              : can
-                ? "Все в сборе!"
-                : "Ждём остальных игроков"}
+            {r.gallery && r.players.length < 3
+              ? "Для фотораунда нужно минимум три игрока"
+              : pair
+                ? r.only
+                  ? "Для историй нужен третий игрок"
+                  : "Вдвоём играем без угадывания автора"
+                : can
+                  ? "Все в сборе!"
+                  : "Ждём остальных игроков"}
           </p>
           <button
             className="hot"
@@ -820,7 +868,24 @@ function Round({ r }) {
           {t.snap ? "Фотораунд" : modes[t.m]}{" "}
           {t.m >= 2 && "· " + name(t.author)}
         </small>
-        <h1>{t.q}</h1>
+        {live && (
+          <h1 className="instruction">
+            {t.mine
+              ? "Это ваш раунд. Ждите ответов друзей"
+              : t.chosen
+                ? "Голос принят"
+                : t.snap
+                  ? "Выберите, из чьей галереи этот снимок"
+                  : [
+                      "Выберите автора истории",
+                      "Проголосуйте за одного из игроков",
+                      "Угадайте ответ игрока " + name(t.author),
+                      "Проголосуйте за неправду",
+                      "Как отвечает " + name(t.author) + " — да или нет?",
+                    ][t.m]}
+          </h1>
+        )}
+        {!t.snap && <h2 className="prompt">{t.q}</h2>}
         {t.snap && (
           <img className="snap" src={t.snap} alt="Угадайте автора снимка" />
         )}
@@ -849,7 +914,7 @@ function Round({ r }) {
               : "Никто не успел"
             : t.m === 0
               ? "Автор — " + name(t.author)
-              : "Ответ — " + t.correct}
+              : (t.m === 3 ? "Выдумка — " : "Ответ — ") + t.correct}
         </h2>
       )}
       <div className={t.m < 2 ? "players" : ""}>
@@ -976,8 +1041,11 @@ function Final({ r, go }) {
   }
   return (
     <>
-      <h1>{r.title} · Финал</h1>
-      <Board r={r} />
+      <Podium r={r} />
+      <details>
+        <summary>Все результаты</summary>
+        <Board r={r} />
+      </details>
       {awards.map((a) => (
         <h2 key={a}>{a}</h2>
       ))}
@@ -1176,5 +1244,83 @@ function SoundPanel() {
         ◖ Звуки
       </button>
     </div>
+  );
+}
+function Podium({ r }) {
+  const scored = r.history.some((t) => t.m !== 1);
+  const ranked = r.players.map((p) => ({
+    ...p,
+    points: scored
+      ? p.score
+      : r.history.reduce(
+          (sum, t) =>
+            sum +
+            Object.values(t.votes).filter((v) => v.choice === p.id).length,
+          0,
+        ),
+  }));
+  const points = [...new Set(ranked.map((p) => p.points))].sort(
+    (a, b) => b - a,
+  );
+  const winners = ranked.filter((p) => p.points === points[0]);
+  return (
+    <section className="ceremony">
+      <div className="confetti" aria-hidden="true">
+        {Array.from({ length: 60 }, (_, i) => (
+          <i
+            key={i}
+            style={{
+              left: ((i * 37) % 100) + "%",
+              animationDelay: -(i % 17) * 0.28 + "s",
+              background: ["#caff03", "#fff", "#56d8ff", "#ff69df", "#ffd059"][
+                i % 5
+              ],
+            }}
+          />
+        ))}
+      </div>
+      <small>{r.title} · Финал</small>
+      <h1>
+        {!scored
+          ? "Выбор компании"
+          : winners.length > 1
+            ? "Победители"
+            : "Победитель"}
+      </h1>
+      <div className="podium">
+        {[1, 0, 2].map((n) => (
+          <div key={n} className={"rank rank" + n}>
+            {points[n] !== undefined && (
+              <>
+                {n === 0 && (
+                  <svg viewBox="0 0 100 60" width="62" aria-hidden="true">
+                    <path
+                      fill="#ffe169"
+                      stroke="#fff9bf"
+                      strokeWidth="3"
+                      d="M12 43 4 9 31 26 50 3 69 26 96 9 88 43ZM13 51H87V57H13Z"
+                    />
+                  </svg>
+                )}
+                <div className="champions">
+                  {ranked
+                    .filter((p) => p.points === points[n])
+                    .map((p) => (
+                      <div key={p.id}>
+                        <Doll p={p} />
+                        <b>{p.name}</b>
+                      </div>
+                    ))}
+                </div>
+                <div className="plinth">
+                  <strong>{n + 1}</strong>
+                  {points[n]} {scored ? "очк." : "гол."}
+                </div>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

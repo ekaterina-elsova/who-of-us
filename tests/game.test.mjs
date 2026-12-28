@@ -74,10 +74,11 @@ test("Первый телефон ведёт, зритель не голосуе
   assert.equal(r.host, host.key);
   assert.equal(view(r, r.screen).host, false);
   const snap = "data:image/jpeg;base64,YQ==";
-  act(r, b.key, { type: "snap", snap });
-  assert(!JSON.stringify(view(r, host.key)).includes(snap));
+  r.c.gallery = true;
+  for (const player of r.players) act(r, player.key, { type: "snap", snap });
+  assert(!JSON.stringify(view(r, r.screen)).includes(snap));
   start(r);
-  if (!r.round.snap) {
+  while (r.round.author !== b.id) {
     reveal(r);
     act(r, r.host, { type: "next", id: r.round.id });
   }
@@ -93,4 +94,58 @@ test("Первый телефон ведёт, зритель не голосуе
   assert.equal(r.phase, "reveal");
   assert.equal(view(r, r.screen).t.author, b.id);
   assert.equal(host.score, 100);
+});
+test("Да или нет — ответ скрыт до раскрытия, голосуют только остальные", () => {
+  const r = create(
+    { ms: [4], n: 1, polls: 1, title: "Тест", bank: defaults },
+    "111111",
+  );
+  for (const key of ["a", "b"]) {
+    const p = join(r, key, { name: key, look: 0 });
+    assert.throws(() =>
+      act(r, key, { type: "answers", ready: true, data: [["Может быть"]] }),
+    );
+    act(r, key, { type: "answers", ready: true, data: [["Нет"]] });
+  }
+  start(r);
+  const t = view(r, r.screen).t;
+  assert.deepEqual(t.options, ["Да", "Нет"]);
+  assert.equal(t.correct, undefined);
+  const other = r.players.find((p) => p.id !== t.author);
+  act(r, other.key, { type: "vote", id: t.id, choice: "Нет" });
+  assert.equal(other.score, 100);
+  assert.equal(view(r, r.screen).t.correct, "Нет");
+});
+test("Каждый взрослый набор подключается отдельно", () => {
+  for (const adult of [
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ]) {
+    const r = create(
+      { ms: [4], n: 2, polls: 1, title: "Тест", bank: defaults, adult },
+      "111111",
+    );
+    const p = join(r, "a", { name: "А", look: 1 });
+    for (let i = 0; i < 2; i++)
+      assert.equal(
+        p.tasks.some((t) => t.tier === i),
+        adult[i],
+      );
+  }
+});
+test("Фоторежим работает без текстовых вопросов", () => {
+  const r = create(
+    { ms: [], gallery: true, n: 1, polls: 1, title: "Фото", bank: [] },
+    "111111",
+  );
+  for (const key of ["a", "b", "c"]) {
+    join(r, key, { name: key, look: 1 });
+    assert.throws(() => start(r));
+    act(r, key, { type: "snap", snap: "data:image/jpeg;base64,YQ==" });
+  }
+  start(r);
+  assert.equal(r.total, 3);
+  assert.ok(r.round.snap);
 });

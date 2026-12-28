@@ -47,8 +47,11 @@ try {
   await host.getByText("Добавить новые").waitFor();
   await click(host, "К настройкам");
   const selects = host.locator("select");
-  await selects.nth(0).selectOption("3");
+  await selects.nth(0).selectOption("4");
   await selects.nth(1).selectOption("1");
+  await click(host, "Случайное фото из галереи");
+  await click(host, "18+");
+  await click(host, "18+ жёсткое");
   await host.locator(".hot").click();
   const code = await host.locator(".code").innerText();
   const tv = host;
@@ -71,9 +74,11 @@ try {
       .fill(["Ведущий", "Лена", "Дима"][j]);
     if (j === 1) await p.screenshot({ path: "profile.png" });
     await click(p, "К анкете");
-    for (let i = 0; i < 3; i++) {
+    await p.locator(".gallery input").setInputFiles(["home.png", "crop.png"]);
+    await click(p, "Добавить в игру");
+    for (let i = 0; i < 4; i++) {
       await p.locator('progress[value="' + (i + 1) + '"]').waitFor();
-      if (i === 1)
+      if (i === 1 || i === 3)
         await p
           .locator("button[aria-pressed]:not(.audio button)")
           .first()
@@ -85,17 +90,11 @@ try {
     }
     await p.locator(".board").waitFor();
   }
-  await guest.locator(".gallery summary").click();
-  await guest
-    .locator(".gallery input")
-    .setInputFiles(["home.png", "profile.png"]);
-  await click(guest, "Добавить в игру");
-  await guest.getByText("Убрать фото").waitFor();
   await guest.reload();
   await guest.locator(".board").waitFor();
   await click(host, "Начать игру");
-  for (let i = 1; i <= 11; i++) {
-    await tv.getByText("Раунд " + i + " / 11", { exact: true }).waitFor();
+  for (let i = 1; i <= 16; i++) {
+    await tv.getByText("Раунд " + i + " / 16", { exact: true }).waitFor();
     if (i === 1) {
       const ghost = await open("/?room=" + code);
       await ghost.getByText(/Призрак/).waitFor();
@@ -111,14 +110,16 @@ try {
       assert.equal(await tv.locator("button.choice:enabled").count(), 0);
     }
     for (const p of all) {
-      await p.getByText("Раунд " + i + " / 11", { exact: true }).waitFor();
+      await p.getByText("Раунд " + i + " / 16", { exact: true }).waitFor();
       const btn = p.locator("button.choice:enabled").first();
       if (await btn.count()) await btn.click();
     }
     await host
-      .getByText(i === 11 ? "К итогам" : "Дальше", { exact: true })
+      .getByText(i === 16 ? "К итогам" : "Дальше", { exact: true })
       .click();
   }
+  await tv.locator(".podium").waitFor();
+  await tv.screenshot({ path: "final.png" });
   for (const title of ["Моя карточка PNG", "Альбом PDF"]) {
     const d = guest.waitForEvent("download");
     await click(guest, title);

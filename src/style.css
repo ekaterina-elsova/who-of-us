@@ -484,3 +484,119 @@ aside {
   margin: 6px auto;
   display: block;
 }
+.spicy button {
+  min-height: 60px;
+  font-size: clamp(16px, 4vw, 22px);
+  border-color: #ff78b6;
+}
+.instruction {
+  color: var(--acid);
+  font-size: clamp(21px, 4vw, 34px);
+}
+.prompt {
+  color: white;
+  font-family: Arial, sans-serif;
+  font-style: normal;
+  font-size: clamp(19px, 3vw, 30px);
+}
+.ceremony {
+  position: relative;
+  overflow: hidden;
+  padding: 18px 0 0;
+  background:
+    radial-gradient(ellipse at 50% 70%, #1d5bcf88, transparent 68%),
+    repeating-conic-gradient(
+      from 25deg at 50% 100%,
+      transparent 0deg 14deg,
+      #3b86ff14 14deg 23deg
+    );
+}
+.ceremony h1 {
+  font-size: clamp(28px, 6vw, 68px);
+  color: #fff;
+  text-shadow: 0 0 22px #2b9aff;
+}
+.podium {
+  display: grid;
+  grid-template-columns: 29% 42% 29%;
+  align-items: end;
+  max-width: 950px;
+  margin: auto;
+  position: relative;
+}
+.rank {
+  --medal: #ffb184;
+  min-width: 0;
+}
+.rank0 {
+  --medal: #ffe86c;
+}
+.rank1 {
+  --medal: #bfdaff;
+}
+.champions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.champions > div {
+  flex: 1;
+  min-width: 45%;
+  max-width: 100%;
+}
+.champions b {
+  margin: 4px 0 10px;
+  font-size: clamp(15px, 3vw, 28px);
+  color: var(--medal);
+}
+.rank .doll {
+  height: clamp(100px, 18vw, 170px);
+  max-height: none;
+}
+.rank0 .doll {
+  height: clamp(132px, 25vw, 225px);
+  filter: drop-shadow(0 0 10px #ffe97377);
+}
+.plinth {
+  font-weight: bold;
+  font-size: clamp(14px, 2vw, 24px);
+  padding: 4px 0;
+  color: var(--medal);
+  background: linear-gradient(100deg, #051530, #18448e, #051530);
+  border-top: 5px solid var(--medal);
+  box-shadow: inset 0 12px 24px -16px var(--medal);
+  min-height: 84px;
+}
+.plinth strong {
+  font-size: clamp(28px, 4vw, 52px);
+  margin: 0;
+}
+.rank0 .plinth {
+  min-height: 148px;
+}
+.rank1 .plinth {
+  min-height: 112px;
+}
+.confetti {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.confetti i {
+  position: absolute;
+  top: -15px;
+  width: 7px;
+  height: 13px;
+  animation: party 4.8s linear infinite;
+}
+@keyframes party {
+  to {
+    top: 105%;
+    transform: rotate(600deg) translateX(25px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .confetti {
+    display: none;
+  }
+}
