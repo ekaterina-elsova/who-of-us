@@ -30,7 +30,7 @@ export function create(c, code) {
     code,
     c,
     plan,
-    host: randomUUID(),
+    host: null,
     screen: randomUUID(),
     players: [],
     phase: "lobby",
@@ -40,11 +40,10 @@ export function create(c, code) {
 }
 export function join(r, key, a) {
   check(
-    r.phase === "lobby" &&
-      r.players.length <
-        (key === r.host || r.players.some((p) => p.key === r.host) ? 8 : 7),
+    r.phase === "lobby" && r.players.length < 8,
     "Комната заполнена или игра уже началась",
   );
+  check(key && key !== r.screen && key !== "ghost");
   check(!r.players.some((x) => x.key === key));
   check(
     typeof a.name === "string" && a.name.trim() && a.name.length <= 18,
@@ -85,6 +84,7 @@ export function join(r, key, a) {
     score: 0,
     used: false,
   };
+  if (!r.players.length) r.host = key;
   r.players.push(p);
   return p;
 }
@@ -116,6 +116,17 @@ function start(r, pair) {
         correct: m === 0 ? p.id : m === 3 ? a[2] : a[0],
       });
     });
+  if (ps.length >= 3)
+    for (const p of ps)
+      if (p.snap)
+        queue.push({
+          m: 0,
+          q: "Чьё это фото?",
+          snap: p.snap,
+          options: ids,
+          correct: p.id,
+          author: p.id,
+        });
   if (c.ms.includes(1))
     for (const t of shuffle(c.bank.filter((x) => x.m === 1)).slice(0, c.polls))
       queue.push({ m: 1, q: t.q, options: ids });
@@ -166,6 +177,17 @@ export function act(r, key, a) {
     t = r.round;
   check(p);
   if (r.phase === "lobby") {
+    if (a.type === "snap") {
+      check(
+        !a.snap ||
+          (typeof a.snap === "string" &&
+            a.snap.length < 325000 &&
+            /^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(a.snap)),
+        "Проверьте размер фото",
+      );
+      p.snap = a.snap || "";
+      return;
+    }
     if (a.type === "answers") {
       check(
         Array.isArray(a.data) &&
@@ -206,24 +228,29 @@ export function act(r, key, a) {
       Date.now() < t.until &&
       !t.votes[p.id] &&
       t.options.includes(a.choice) &&
-      (t.m < 2 || p.id !== t.author),
+      p.id !== t.author,
     "Голос уже принят или время вышло",
   );
   const double = !!a.double && t.m !== 1 && t.author !== p.id;
   check(!double || !p.used);
   if (double) p.used = true;
   t.votes[p.id] = { choice: a.choice, double };
-  if (Object.keys(t.votes).length === r.players.length - Number(t.m >= 2))
+  if (Object.keys(t.votes).length === r.players.length - Number(!!t.author))
     reveal(r);
 }
 export function view(r, key) {
   const p = r.players.find((x) => x.key === key),
-    host = key === r.host,
+    host = !!key && key === r.host,
     t = r.round;
-  check(p || key === r.screen || host, "Вход недоступен");
+  check(
+    p || key === r.screen || host || (key === "ghost" && r.phase !== "lobby"),
+    "Вход недоступен",
+  );
   const state = {
     code: r.code,
     title: r.c.title,
+    ghost: key === "ghost",
+    display: key === r.screen,
     winter: !!r.c.winter,
     phase: r.phase,
     host,
@@ -245,12 +272,25 @@ export function view(r, key) {
   if (r.phase === "lobby")
     return {
       ...state,
+      snap: p?.snap,
       tasks: p?.tasks,
       answers: p?.answers,
       pair: r.c.ms.includes(0),
       only: r.c.ms.length === 1 && r.c.ms[0] === 0,
     };
-  if (r.phase === "done") return { ...state, history: r.history };
+  if (r.phase === "done")
+    return {
+      ...state,
+      history: p
+        ? r.history.map(({ snap, ...t }) => t)
+        : r.history.map(({ m, votes, author, bonus, correct }) => ({
+            m,
+            votes,
+            author,
+            bonus,
+            correct,
+          })),
+    };
   if (r.phase === "reveal") return { ...state, t };
   return {
     ...state,
@@ -258,6 +298,8 @@ export function view(r, key) {
       id: t.id,
       q: t.q,
       m: t.m,
+      snap: t.snap,
+      mine: p?.id === t.author && !!p,
       story: t.story,
       author: t.m >= 2 ? t.author : undefined,
       options: t.options,

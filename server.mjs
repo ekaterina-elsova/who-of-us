@@ -35,7 +35,11 @@ const http = createServer(async (req, res) => {
     return;
   }
   const file = path === "/" ? "/index.html" : path;
-  if (/^\/(index\.html|party\.mp3|build\/[\w.-]+\.(js|css|woff2))$/.test(file))
+  if (
+    /^\/(index\.html|party\.mp3|look[0-5]\.webp|build\/[\w.-]+\.(js|css|woff2))$/.test(
+      file,
+    )
+  )
     try {
       const body = await readFile("public" + file);
       res.setHeader(
@@ -46,6 +50,7 @@ const http = createServer(async (req, res) => {
           css: "text/css",
           woff2: "font/woff2",
           mp3: "audio/mpeg",
+          webp: "image/webp",
         }[file.split(".").pop()],
       );
       res.end(body);
@@ -110,12 +115,17 @@ io.on("connection", (s) => {
   s.on("action", (a, cb) => {
     if (typeof cb !== "function") return;
     try {
-      limit(s.id, 40, 1000);
+      if (a.type !== "react") limit(s.id, 40, 1000);
       let { code, key } = s.data,
         r = rooms.get(code);
       if (a.type === "check") {
         limit("join" + s.handshake.address, 80, 60000);
-        return cb(rooms.has(a.code) ? {} : { error: "Комната не найдена" });
+        const target = rooms.get(a.code);
+        return cb(
+          target
+            ? { watch: target.phase !== "lobby" }
+            : { error: "Комната не найдена" },
+        );
       }
       if (a.type === "create") {
         limit("create" + s.handshake.address, 15, 60000);
@@ -124,14 +134,14 @@ io.on("connection", (s) => {
         } while (rooms.has(code));
         r = create(a.config, code);
         rooms.set(code, r);
-        key = r.host;
+        key = r.screen;
       } else if (a.type === "enter") {
         limit("join" + s.handshake.address, 80, 60000);
         code = a.code;
         r = rooms.get(code);
         if (!r) throw Error("Комната не найдена");
-        key = a.key || randomUUID();
-        if (!a.key) join(r, key, a.profile);
+        key = a.key || (r.phase !== "lobby" ? "ghost" : randomUUID());
+        if (!a.key && key !== "ghost") join(r, key, a.profile);
         else view(r, key);
       } else {
         if (!r) throw Error("Войдите в комнату");
@@ -150,13 +160,12 @@ io.on("connection", (s) => {
           r.players.some((p) => p.key === key) &&
           ["🔥", "😂", "❤️", "👏"].includes(a.icon)
         ) {
-          limit(key, 3, 2000);
           for (const c of clients(r)) c.emit("reaction", a.icon);
           return cb({});
         } else act(r, key, a);
       }
       s.data = { code, key };
-      cb({ code, key });
+      cb({ code, key, ghost: key === "ghost" });
       if (a.type === "enter" && a.key)
         s.emit("state", { ...view(r, key), now: Date.now(), claim: !!r.claim });
       else publish(r);
@@ -182,7 +191,7 @@ function tick() {
       reveal(r);
       publish(r);
     }
-    if (r.phase === "done") continue;
+    if (r.phase === "done" || !r.host) continue;
     const online = clients(r).some((s) => s.data.key === r.host);
     const old = r.claim;
     if (online) {

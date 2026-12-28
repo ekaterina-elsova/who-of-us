@@ -51,9 +51,15 @@ export async function album(r, stats, awards, pdf) {
   const people = pdf ? stats : stats.filter((p) => p.id === r.me);
   for (const [i, p] of people.entries()) {
     const im = new Image();
+    const blob = await (await fetch("/look" + p.look + ".webp")).blob();
+    const asset = await new Promise((resolve) => {
+      const f = new FileReader();
+      f.onload = () => resolve(f.result);
+      f.readAsDataURL(blob);
+    });
     im.src =
       "data:image/svg+xml;charset=utf-8," +
-      encodeURIComponent(renderToStaticMarkup(<Doll p={p} />));
+      encodeURIComponent(renderToStaticMarkup(<Doll p={p} asset={asset} />));
     await im.decode();
     const w = pdf ? 165 : 425;
     g.drawImage(

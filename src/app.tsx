@@ -7,10 +7,12 @@ import "@fontsource/exo-2/cyrillic-800-italic.css";
 import "@fontsource/exo-2/latin-800-italic.css";
 import "@fontsource/russo-one/cyrillic-400.css";
 import "./style.css";
+import { Crop, Gallery } from "./media";
 
 const socket = io(),
   params = new URLSearchParams(location.search),
-  display = location.hash.startsWith("#screen=");
+  external = location.hash.startsWith("#screen=");
+let display = external;
 let session,
   offset = 0,
   notify,
@@ -39,19 +41,27 @@ function send(a, ok = () => {}) {
   socket.timeout(7000).emit("action", a, (e, r) => {
     if (e) return notify("Сервер не ответил. Обновите страницу");
     if (r.error) {
-      if (a.type === "enter" && a.key && !display) {
+      if (a.type === "enter" && a.key && !external) {
+        display = false;
         store.removeItem("room" + a.code);
         session = null;
+        if (store.lastParty === a.code) store.removeItem("lastParty");
       }
       return notify(r.error);
     }
-    if (r.key && !display) {
+    if (r.key && !external) {
       session = r;
-      store.setItem("room" + r.code, r.key);
+      if (!r.ghost) store.setItem("room" + r.code, r.key);
+      store.setItem("lastParty", r.code);
       history.replaceState(null, "", "/?room=" + r.code);
     }
     ok(r);
   });
+}
+function lookup(code, go) {
+  send({ type: "check", code }, (v) =>
+    v.watch ? send({ type: "enter", code }) : go(code),
+  );
 }
 function Home({ go }) {
   const [code, set] = state(params.get("room") || "");
@@ -59,7 +69,7 @@ function Home({ go }) {
     e.preventDefault();
     const key = store.getItem("room" + code);
     if (key) send({ type: "enter", code, key });
-    else send({ type: "check", code }, () => go(code));
+    else lookup(code, go);
   }
   return (
     <section className="home">
@@ -90,6 +100,11 @@ function Home({ go }) {
           onChange={(e) => set(e.target.value.replace(/\D/g, ""))}
         />
         <button className="chrome">Войти</button>
+        {store.lastParty && (
+          <a href={"/?room=" + store.lastParty}>
+            Вернуться в комнату {store.lastParty}
+          </a>
+        )}
         <button type="button" className="link" onClick={() => go("help")}>
           ⓘ　Как играть
         </button>
@@ -103,16 +118,16 @@ function Help() {
       <h1>Как играть</h1>
       <ol>
         <li>
-          Создайте комнату или введите шестизначный код. Для игры нужны 2–8
-          человек.
+          Создайте комнату на компьютере. Подключитесь с телефонов по QR или
+          коду. Первый вошедший игрок становится ведущим. Нужно 2–8 игроков.
         </li>
         <li>
           Выберите персонажа и заполните анкету втайне от друзей. Ведущий тоже
           играет.
         </li>
         <li>
-          Когда все готовы, ведущий запускает игру. На телевизоре можно открыть
-          общий экран из комнаты.
+          Когда все готовы, ведущий запускает игру с телефона. До старта можно
+          добавить фото для раунда «Чьё это фото?».
         </li>
         <li>
           На телефоне выберите автора истории, ответ друга или выдумку. В «Кто
@@ -123,11 +138,13 @@ function Help() {
           рискнуть и получить 200 или потерять 100.
         </li>
         <li>
-          Узнали свою историю? Нажмите на любого игрока для маскировки. Если
-          никто не угадает при наличии голосов, получите 100 очков.
+          В своём раунде можно отдыхать. Если никто не угадает автора истории
+          или фото при наличии голосов, автор получит 100 очков.
         </li>
         <li>
-          После раскрытия обсудите историю. Ведущий переключает раунды. Альбом
+          При выходе вернитесь через тот же браузер по коду или кнопке на
+          главной. Новые гости после старта становятся зрителями. После
+          раскрытия обсудите историю. Ведущий переключает раунды. Альбом
           доступен сутки после финала.
         </li>
       </ol>
@@ -426,55 +443,17 @@ function Editor({ bank, save, close }) {
 }
 function Profile({ r, code }) {
   const [p, P] = state(read("profile", { look: 0, name: "", photo: "" })),
-    [img, A] = state(null),
-    [crop, C] = state([1, 0, 0]);
-  const ref = useRef(null);
-  effect(() => {
-    if (!img) return;
-    const g = ref.current.getContext("2d"),
-      [z, x, y] = crop,
-      k = (260 / Math.min(img.width, img.height)) * z;
-    g.fillStyle = "#fff";
-    g.fillRect(0, 0, 260, 260);
-    g.drawImage(
-      img,
-      ((260 - img.width * k) * (1 + x)) / 2,
-      ((260 - img.height * k) * (1 + y)) / 2,
-      img.width * k,
-      img.height * k,
-    );
-  }, [img, crop]);
+    [img, A] = state(null);
   if (img)
     return (
-      <>
-        <h1>Подгони фото</h1>
-        <canvas className="crop" width="260" height="260" ref={ref} />
-        {["Масштаб", "По горизонтали", "По вертикали"].map((l, i) => (
-          <label key={l}>
-            {l}
-            <input
-              type="range"
-              min={i ? -1 : 1}
-              max={i ? 1 : 4}
-              step=".01"
-              value={crop[i]}
-              onChange={(e) =>
-                C(crop.map((v, j) => (i === j ? +e.target.value : v)))
-              }
-            />
-          </label>
-        ))}
-        <button
-          className="hot"
-          onClick={() => {
-            P({ ...p, photo: ref.current.toDataURL("image/jpeg", 0.84) });
-            A(null);
-          }}
-        >
-          Готово
-        </button>
-        <button onClick={() => A(null)}>Отмена</button>
-      </>
+      <Crop
+        img={img}
+        save={(photo) => {
+          P({ ...p, photo });
+          A(null);
+        }}
+        cancel={() => A(null)}
+      />
     );
   return (
     <>
@@ -496,7 +475,7 @@ function Profile({ r, code }) {
             im.src = URL.createObjectURL(f);
             try {
               await im.decode();
-              C([1, 0, 0]);
+
               A(im);
             } catch {
               notify("Не удалось открыть фото");
@@ -707,7 +686,6 @@ function Form({ r }) {
       >
         {i === a.length - 1 ? "Я готов" : "Дальше"}
       </button>
-      {r.host && <Invite r={r} />}
     </>
   );
 }
@@ -746,7 +724,13 @@ function Board({ r }) {
 function Lobby({ r }) {
   const me = r.players.find((p) => p.id === r.me);
   if (!display && !me) return <Profile r={r} />;
-  if (!display && !me.ready) return <Form r={r} />;
+  if (!display && !me.ready)
+    return (
+      <>
+        <Form r={r} />
+        <Gallery r={r} send={send} notify={notify} />
+      </>
+    );
   const pair = r.pair && r.players.length === 2,
     can =
       r.players.length > 1 &&
@@ -755,6 +739,10 @@ function Lobby({ r }) {
   return (
     <>
       <h1>{r.title}</h1>
+      {r.display && (
+        <p>Сканируйте QR-код телефоном. Первый игрок станет ведущим.</p>
+      )}
+      {r.me && <Gallery r={r} send={send} notify={notify} />}
       <Invite r={r} />
       <h2>
         Готовы {r.players.filter((p) => p.ready).length} из {r.players.length}
@@ -815,8 +803,7 @@ function Round({ r }) {
     ps = r.players;
   const person = (id) => ps.find((p) => p.id === id),
     name = (id) => person(id)?.name;
-  const allowed =
-    live && !display && !t.chosen && !(t.m >= 2 && r.me === t.author);
+  const allowed = live && !!r.me && !t.chosen && !t.mine;
   const voters = (o) => ps.filter((p) => t.votes?.[p.id]?.choice === o);
   const total = Object.keys(t.votes || {}).length;
   const max = Math.max(...t.options.map((o) => voters(o).length));
@@ -830,9 +817,13 @@ function Round({ r }) {
       </div>
       <article>
         <small>
-          {modes[t.m]} {t.m >= 2 && "· " + name(t.author)}
+          {t.snap ? "Фотораунд" : modes[t.m]}{" "}
+          {t.m >= 2 && "· " + name(t.author)}
         </small>
         <h1>{t.q}</h1>
+        {t.snap && (
+          <img className="snap" src={t.snap} alt="Угадайте автора снимка" />
+        )}
         {t.story && <h2>«{t.story}»</h2>}
       </article>
       {allowed && t.m !== 1 && !r.used && (
@@ -844,10 +835,10 @@ function Round({ r }) {
         <p>
           {t.chosen
             ? "Голос принят. "
-            : !display && !allowed
-              ? "Это твой вопрос. "
+            : t.mine
+              ? "Твой раунд. Голосовать не нужно. "
               : ""}
-          Голосов {t.count} из {ps.length - Number(t.m >= 2)}
+          Голосов {t.count} из {ps.length - Number(t.m !== 1)}
         </p>
       )}
       {!live && (
@@ -908,11 +899,11 @@ function Round({ r }) {
       {!live && (
         <>
           {t.bonus && <p>Никто не угадал! Автору +100</p>}
-          {ps.some((p) => !t.votes[p.id] && (t.m < 2 || p.id !== t.author)) && (
+          {ps.some((p) => !t.votes[p.id] && p.id !== t.author) && (
             <p>
               Без голоса:{" "}
               {ps
-                .filter((p) => !t.votes[p.id] && (t.m < 2 || p.id !== t.author))
+                .filter((p) => !t.votes[p.id] && p.id !== t.author)
                 .map((p) => p.name)
                 .join(", ")}
             </p>
@@ -928,7 +919,7 @@ function Round({ r }) {
           <Board r={r} />
         </>
       )}
-      {!display && (
+      {!!r.me && (
         <div className="row">
           {["🔥", "😂", "❤️", "👏"].map((icon) => (
             <button key={icon} onClick={() => send({ type: "react", icon })}>
@@ -990,7 +981,7 @@ function Final({ r, go }) {
       {awards.map((a) => (
         <h2 key={a}>{a}</h2>
       ))}
-      {!display && (
+      {!!r.me && (
         <>
           <p>Скачать до {new Date(r.end + 86400000).toLocaleString("ru")}</p>
           <button className="hot" onClick={() => download(true)}>
@@ -1005,48 +996,13 @@ function Final({ r, go }) {
     </>
   );
 }
-function SoundPanel() {
-  const [music, M] = state(false),
-    [fx, F] = state(false);
-  return (
-    <div className="row">
-      <button
-        aria-pressed={fx}
-        onClick={() => {
-          if (fx) {
-            ctx.close();
-            ctx = null;
-          } else {
-            ctx = new AudioContext();
-            beep(690);
-          }
-          F(!fx);
-        }}
-      >
-        Звуки {fx ? "вкл" : "выкл"}
-      </button>
-      <button
-        aria-pressed={music}
-        onClick={() => {
-          if (music) sound.pause();
-          else {
-            if (!sound.src) sound.src = "/party.mp3";
-            sound.play().catch(() => M(false));
-          }
-          M(!music);
-        }}
-      >
-        Музыка {music ? "вкл" : "выкл"}
-      </button>
-    </div>
-  );
-}
+let reactionId = 0;
 function App() {
   const [page, G] = state("home"),
     [r, R] = state(null),
     [message, N] = state(""),
     [online, O] = state(socket.connected),
-    [icon, H] = state("");
+    [icons, H] = state([]);
   const timer = useRef(null);
   notify = (m) => {
     N(m);
@@ -1067,29 +1023,41 @@ function App() {
     function connect() {
       O(true);
       if (session) send({ type: "enter", ...session });
+      else if (
+        params.get("room") &&
+        !store.getItem("room" + params.get("room"))
+      )
+        lookup(params.get("room"), go);
     }
     O(socket.connected);
     socket.on("connect", connect);
     socket.on("disconnect", () => O(false));
     socket.on("gone", () => {
+      if (session) {
+        store.removeItem("room" + session.code);
+        if (store.lastParty === session.code) store.removeItem("lastParty");
+      }
       session = null;
       go("home");
       notify("Комната закрыта или вы исключены");
     });
     socket.on("reaction", (x) => {
-      H(x);
-      setTimeout(() => H(""), 1300);
+      const id = ++reactionId;
+      const left = 8 + Math.random() * 78;
+      H((a) => [...a.slice(-79), { id, x, left }]);
+      setTimeout(() => H((a) => a.filter((v) => v.id !== id)), 1300);
     });
     socket.on("state", (s) => {
+      display = s.display;
       offset = s.now - Date.now();
       R(s);
     });
     const code = params.get("room"),
-      key = display ? location.hash.slice(8) : store.getItem("room" + code);
+      key = external ? location.hash.slice(8) : store.getItem("room" + code);
     if (code && key) {
       session = { code, key };
       if (socket.connected) connect();
-    } else if (code && /^\d{6}$/.test(code)) G(code);
+    } else if (code && socket.connected) lookup(code, go);
   }, []);
   effect(() => {
     if (r) beep(r.phase === "done" ? 980 : r.phase === "reveal" ? 810 : 420);
@@ -1102,8 +1070,25 @@ function App() {
     >
       {!online && <aside role="status">Подключаемся…</aside>}
       {message && <aside role="alert">{message}</aside>}
-      {icon && <div className="reaction">{icon}</div>}
-      {!display && (r || page !== "home") && (
+      {icons.map((v) => (
+        <div key={v.id} className="reaction" style={{ left: v.left + "%" }}>
+          {v.x}
+        </div>
+      ))}
+      <SoundPanel />
+      {r && (
+        <header className="roomcode">
+          Код {r.code} ·{" "}
+          {r.ghost
+            ? "Призрак · зритель"
+            : r.display
+              ? "Общий экран"
+              : r.host
+                ? "Ведущий"
+                : r.players.find((p) => p.id === r.me)?.name}
+        </header>
+      )}
+      {(r || page !== "home") && (
         <a href="/" className="back">
           ‹ На главную
         </a>
@@ -1111,7 +1096,7 @@ function App() {
       {r ? (
         <>
           {" "}
-          {r.claim && !display && (
+          {r.claim && r.me && (
             <button onClick={() => send({ type: "claim" })}>
               Стать ведущим
             </button>
@@ -1123,7 +1108,6 @@ function App() {
           ) : (
             <Round key={r.t.id} r={r} />
           )}
-          <SoundPanel />
         </>
       ) : display ? (
         <p>Подключение экрана…</p>
@@ -1134,9 +1118,63 @@ function App() {
       ) : page === "settings" ? (
         <Settings />
       ) : (
-        <Profile code={page} />
+        <>
+          <header className="roomcode">Код {page}</header>
+          <Profile code={page} />
+        </>
       )}
     </div>
   );
 }
 createRoot(document.querySelector("#root")).render(<App />);
+function SoundPanel() {
+  const [music, M] = state(store.music !== "off"),
+    [fx, F] = state(store.fx !== "off");
+  effect(() => {
+    function unlock() {
+      if (music && sound.paused) {
+        if (!sound.src) sound.src = "/party.mp3";
+        sound.play().catch(() => {});
+      }
+      if (fx && !ctx) {
+        ctx = new AudioContext();
+        beep(640);
+      }
+      if (fx && ctx?.state === "suspended") ctx.resume();
+    }
+    if (!music) sound.pause();
+    if (!fx && ctx) {
+      ctx.close();
+      ctx = null;
+    }
+    if (navigator.userActivation?.hasBeenActive) unlock();
+    document.addEventListener("click", unlock, true);
+    document.addEventListener("keydown", unlock, true);
+    return () => {
+      document.removeEventListener("click", unlock, true);
+      document.removeEventListener("keydown", unlock, true);
+    };
+  }, [music, fx]);
+  return (
+    <div className="audio">
+      <button
+        aria-pressed={music}
+        onClick={() => {
+          store.music = music ? "off" : "on";
+          M(!music);
+        }}
+      >
+        ♫ Музыка
+      </button>
+      <button
+        aria-pressed={fx}
+        onClick={() => {
+          store.fx = fx ? "off" : "on";
+          F(!fx);
+        }}
+      >
+        ◖ Звуки
+      </button>
+    </div>
+  );
+}

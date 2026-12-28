@@ -8,7 +8,7 @@ function room(n, ms = [0]) {
     "123456",
   );
   for (let i = 0; i < n; i++) {
-    const key = i ? String(i) : r.host;
+    const key = i ? String(i) : "host";
     const p = join(r, key, { name: "Игрок " + i, look: 1 });
     if (p.tasks.length)
       act(r, key, { type: "answers", data: [["Секрет " + i]], ready: true });
@@ -39,6 +39,7 @@ test("8 игроков, закрытая анкета, общий экран и 
   const a = { type: "vote", id: t.id, choice: t.correct, double: true };
   assert.throws(() => act(r, r.screen, a));
   for (const p of r.players) {
+    if (p.id === t.author) continue;
     act(r, p.key, a);
     assert.throws(() => act(r, p.key, a));
   }
@@ -66,4 +67,30 @@ test("Ошибка ×2, бонус автора, таймер и восстан�
     view(JSON.parse(JSON.stringify(r)), r.host),
     view(r, r.host),
   );
+});
+test("Первый телефон ведёт, зритель не голосует, фото видно только в раунде", () => {
+  const r = room(3, [1]),
+    [host, b, c] = r.players;
+  assert.equal(r.host, host.key);
+  assert.equal(view(r, r.screen).host, false);
+  const snap = "data:image/jpeg;base64,YQ==";
+  act(r, b.key, { type: "snap", snap });
+  assert(!JSON.stringify(view(r, host.key)).includes(snap));
+  start(r);
+  if (!r.round.snap) {
+    reveal(r);
+    act(r, r.host, { type: "next", id: r.round.id });
+  }
+  const id = r.round.id,
+    vote = { type: "vote", choice: b.id, id };
+  assert.equal(view(r, "ghost").t.snap, snap);
+  assert.equal(view(r, "ghost").t.author, undefined);
+  assert.equal(view(r, b.key).t.mine, true);
+  for (const k of [b.key, "ghost", r.screen])
+    assert.throws(() => act(r, k, vote));
+  act(r, host.key, vote);
+  act(r, c.key, vote);
+  assert.equal(r.phase, "reveal");
+  assert.equal(view(r, r.screen).t.author, b.id);
+  assert.equal(host.score, 100);
 });
