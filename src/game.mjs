@@ -1,0 +1,269 @@
+import { randomUUID, randomInt } from "node:crypto";
+import { problem, valid } from "./questions.mjs";
+function check(ok, msg = "Действие недоступно") {
+  if (!ok) throw Error(msg);
+}
+function shuffle(a) {
+  a = [...a];
+  for (let i = a.length - 1; i > 0; i--) {
+    let j = randomInt(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+export function create(c, code) {
+  const err = problem(c);
+  check(!err, err);
+  const ms = c.ms.filter((m) => m !== 1),
+    plan = [],
+    pool = shuffle(c.bank);
+  for (let i = 0; ms.length && i < c.n; i++) {
+    const m = ms[i % ms.length],
+      left = pool.filter((x) => x.m === m);
+    const x =
+      left.find((x) => x.common === (i % 2 === (c.individual ? 1 : 0))) ||
+      left[0];
+    pool.splice(pool.indexOf(x), 1);
+    plan.push(x.common ? x : { m });
+  }
+  return {
+    code,
+    c,
+    plan,
+    host: randomUUID(),
+    screen: randomUUID(),
+    players: [],
+    phase: "lobby",
+    history: [],
+    updated: Date.now(),
+  };
+}
+export function join(r, key, a) {
+  check(
+    r.phase === "lobby" &&
+      r.players.length <
+        (key === r.host || r.players.some((p) => p.key === r.host) ? 8 : 7),
+    "Комната заполнена или игра уже началась",
+  );
+  check(!r.players.some((x) => x.key === key));
+  check(
+    typeof a.name === "string" && a.name.trim() && a.name.length <= 18,
+    "Введите имя до 18 символов",
+  );
+  check(
+    !r.players.some(
+      (p) => p.name.toLowerCase() === a.name.trim().toLowerCase(),
+    ),
+    "Имя занято",
+  );
+  check(Number.isInteger(a.look) && a.look >= 0 && a.look < 6);
+  check(
+    !a.photo ||
+      (typeof a.photo === "string" &&
+        a.photo.length < 80000 &&
+        /^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(a.photo)),
+    "Проверьте фото",
+  );
+  const pool = shuffle(r.c.bank.filter((x) => !x.common));
+  const tasks = r.plan.map((x) =>
+    x.q
+      ? x
+      : pool.splice(
+          pool.findIndex((y) => y.m === x.m),
+          1,
+        )[0],
+  );
+  const p = {
+    key,
+    id: randomUUID(),
+    name: a.name.trim(),
+    look: a.look,
+    photo: a.photo || "",
+    tasks,
+    answers: tasks.map(() => []),
+    ready: !tasks.length,
+    score: 0,
+    used: false,
+  };
+  r.players.push(p);
+  return p;
+}
+function start(r, pair) {
+  const ps = r.players,
+    c = r.c;
+  check(
+    ps.some((p) => p.key === r.host) &&
+      ps.length >= 2 &&
+      ps.every((p) => p.ready),
+    "Нужно минимум двое готовых игроков. Дождитесь всех",
+  );
+  check(
+    ps.length > 2 || !c.ms.includes(0) || pair,
+    "Подтвердите игру без историй",
+  );
+  const ids = ps.map((p) => p.id),
+    queue = [];
+  for (const p of ps)
+    p.tasks.forEach(({ m, q, options }, i) => {
+      if (m === 0 && ps.length < 3) return;
+      const a = p.answers[i];
+      queue.push({
+        m,
+        q,
+        author: p.id,
+        story: m === 0 ? a[0] : "",
+        options: m === 0 ? ids : shuffle(m === 3 ? a : options),
+        correct: m === 0 ? p.id : m === 3 ? a[2] : a[0],
+      });
+    });
+  if (c.ms.includes(1))
+    for (const t of shuffle(c.bank.filter((x) => x.m === 1)).slice(0, c.polls))
+      queue.push({ m: 1, q: t.q, options: ids });
+  check(queue.length, "Для историй нужен третий участник");
+  r.queue = shuffle(queue);
+  r.total = queue.length;
+  next(r);
+}
+function next(r) {
+  if (!r.queue.length) {
+    r.phase = "done";
+    r.end = Date.now();
+    return;
+  }
+  let i = r.queue.findIndex(
+    (x) => !x.author || x.author !== r.history.at(-1)?.author,
+  );
+  r.round = {
+    ...r.queue.splice(Math.max(0, i), 1)[0],
+    id: randomUUID(),
+    until: Date.now() + 30000,
+    votes: {},
+  };
+  r.phase = "vote";
+}
+export function reveal(r) {
+  if (r.phase !== "vote") return;
+  const t = r.round;
+  let votes = 0,
+    hits = 0;
+  for (const p of r.players) {
+    const v = t.votes[p.id];
+    if (!v || p.id === t.author || t.m === 1) continue;
+    votes++;
+    const hit = v.choice === t.correct;
+    if (hit) hits++;
+    v.delta = hit ? (v.double ? 200 : 100) : v.double ? -100 : 0;
+    p.score += v.delta;
+  }
+  t.bonus = t.m === 0 && votes > 0 && !hits;
+  if (t.bonus) r.players.find((p) => p.id === t.author).score += 100;
+  r.phase = "reveal";
+  r.history.push(t);
+}
+export function act(r, key, a) {
+  const p = r.players.find((p) => p.key === key),
+    host = r.host === key,
+    t = r.round;
+  check(p);
+  if (r.phase === "lobby") {
+    if (a.type === "answers") {
+      check(
+        Array.isArray(a.data) &&
+          a.data.length === p.tasks.length &&
+          a.data.every(
+            (x) =>
+              Array.isArray(x) &&
+              x.length <= 3 &&
+              x.every((y) => typeof y === "string" && y.length <= 280),
+          ),
+      );
+      check(
+        !a.ready || p.tasks.every((x, i) => valid(x, a.data[i])),
+        "Заполните все поля разными ответами",
+      );
+      p.answers = a.data;
+      p.ready = !!a.ready;
+      return;
+    }
+    check(host);
+    if (a.type === "remove") {
+      r.players = r.players.filter((x) => x.key === key || x.id !== a.id);
+      return;
+    }
+    if (a.type === "start") {
+      start(r, a.pair);
+      return;
+    }
+  }
+  check(t && t.id === a.id, "Раунд уже сменился");
+  if (host && a.type === "next" && r.phase === "reveal") {
+    next(r);
+    return;
+  }
+  check(
+    a.type === "vote" &&
+      r.phase === "vote" &&
+      Date.now() < t.until &&
+      !t.votes[p.id] &&
+      t.options.includes(a.choice) &&
+      (t.m < 2 || p.id !== t.author),
+    "Голос уже принят или время вышло",
+  );
+  const double = !!a.double && t.m !== 1 && t.author !== p.id;
+  check(!double || !p.used);
+  if (double) p.used = true;
+  t.votes[p.id] = { choice: a.choice, double };
+  if (Object.keys(t.votes).length === r.players.length - Number(t.m >= 2))
+    reveal(r);
+}
+export function view(r, key) {
+  const p = r.players.find((x) => x.key === key),
+    host = key === r.host,
+    t = r.round;
+  check(p || key === r.screen || host, "Вход недоступен");
+  const state = {
+    code: r.code,
+    title: r.c.title,
+    winter: !!r.c.winter,
+    phase: r.phase,
+    host,
+    screen: host ? r.screen : undefined,
+    me: p?.id,
+    used: p?.used,
+    players: r.players.map(({ id, name, photo, look, score, ready }) => ({
+      id,
+      name,
+      photo,
+      look,
+      score,
+      ready,
+    })),
+    total: r.total,
+    index: r.history.length + Number(r.phase === "vote"),
+    end: r.end,
+  };
+  if (r.phase === "lobby")
+    return {
+      ...state,
+      tasks: p?.tasks,
+      answers: p?.answers,
+      pair: r.c.ms.includes(0),
+      only: r.c.ms.length === 1 && r.c.ms[0] === 0,
+    };
+  if (r.phase === "done") return { ...state, history: r.history };
+  if (r.phase === "reveal") return { ...state, t };
+  return {
+    ...state,
+    t: {
+      id: t.id,
+      q: t.q,
+      m: t.m,
+      story: t.story,
+      author: t.m >= 2 ? t.author : undefined,
+      options: t.options,
+      until: t.until,
+      count: Object.keys(t.votes).length,
+      chosen: t.votes[p?.id]?.choice,
+    },
+  };
+}

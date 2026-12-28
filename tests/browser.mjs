@@ -1,0 +1,126 @@
+import { spawn } from "node:child_process";
+const srv = spawn(process.execPath, ["server.mjs"], {
+  windowsHide: true,
+  env: { ...process.env, PORT: "3226", DB: ":memory:", HOST: "127.0.0.1" },
+});
+process.on("exit", () => srv.kill());
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+const browser = await chromium.launch({
+  channel: "chrome",
+  headless: true,
+  args: ["--no-proxy-server"],
+});
+const url = process.env.URL || "http://127.0.0.1:3226";
+const errors = [];
+async function open(path = "", width = 375) {
+  const p = await browser.newPage({ viewport: { width, height: 812 } });
+  p.on("pageerror", (e) => {
+    errors.push(e.message);
+    console.log(e.message);
+  });
+  p.setDefaultTimeout(4500);
+  await p.goto(url + path);
+  return p;
+}
+const click = (p, t) => p.getByText(t, { exact: true }).first().click();
+const host = await open();
+try {
+  await host.getByText("Войти").waitFor();
+  for (const width of [320, 375, 414, 768, 1280]) {
+    await host.setViewportSize({ width, height: 812 });
+    assert(await host.evaluate(() => document.body.scrollWidth <= innerWidth));
+    if (width === 375) await host.screenshot({ path: "home.png" });
+  }
+  await host.getByText("Как играть").click();
+  await host.locator(".back").click();
+  await host.locator(".hot").click();
+  await click(host, "Редактор вопросов · Excel");
+  const file = host.waitForEvent("download");
+  await click(host, "Шаблон Excel");
+  const template = await (await file).path();
+  await host
+    .locator("[type=file]")
+    .setInputFiles({
+      name: "test.xlsx",
+      mimeType: "application/octet-stream",
+      buffer: await (await import("node:fs/promises")).readFile(template),
+    });
+  await host.getByText("Добавить новые").waitFor();
+  await click(host, "К настройкам");
+  const selects = host.locator("select");
+  await selects.nth(0).selectOption("3");
+  await selects.nth(1).selectOption("1");
+  await host.locator(".hot").click();
+  const code = await host.locator(".code").innerText();
+  await host.locator("summary").click();
+  const tv = await open(
+    "/?room=" +
+      code +
+      new URL(await host.locator("a[target]").getAttribute("href")).hash,
+    1280,
+  );
+  await tv.locator(".code").waitFor();
+  await host.locator("summary").click();
+  const guest = await open(),
+    other = await open("/?room=" + code);
+  await guest.locator("input").fill(code);
+  await click(guest, "Войти");
+  const all = [host, guest, other];
+  for (const [j, p] of all.entries()) {
+    await p.locator(".looks").waitFor();
+    if (!j) {
+      await p.locator("[type=file]").setInputFiles("home.png");
+      await click(p, "Готово");
+      await p.screenshot({ path: "crop.png" });
+    }
+    await p.locator(".looks button").nth(j).click();
+    await p
+      .locator('input[maxlength="18"]')
+      .fill(["Ведущий", "Лена", "Дима"][j]);
+    if (j === 1) await p.screenshot({ path: "profile.png" });
+    await click(p, "К анкете");
+    for (let i = 0; i < 3; i++) {
+      await p.locator('progress[value="' + (i + 1) + '"]').waitFor();
+      if (i === 1) await p.locator("button[aria-pressed]").first().click();
+      else
+        for (const [k, el] of (await p.locator("textarea").all()).entries())
+          await el.fill("Ответ " + j + " " + k);
+      await p.locator(".hot").click();
+    }
+    await p.locator(".board").waitFor();
+  }
+  await guest.reload();
+  await guest.locator(".board").waitFor();
+  await click(host, "Начать игру");
+  for (let i = 1; i <= 10; i++) {
+    await tv.getByText("Раунд " + i + " / 10", { exact: true }).waitFor();
+    if (i === 1) {
+      await tv.screenshot({ path: "tv.png" });
+      assert.equal(await tv.locator("button.choice:enabled").count(), 0);
+    }
+    for (const p of all) {
+      await p.getByText("Раунд " + i + " / 10", { exact: true }).waitFor();
+      const btn = p.locator("button.choice:enabled").first();
+      if (await btn.count()) await btn.click();
+    }
+    await host
+      .getByText(i === 10 ? "К итогам" : "Дальше", { exact: true })
+      .click();
+  }
+  for (const title of ["Моя карточка PNG", "Альбом PDF"]) {
+    const d = guest.waitForEvent("download");
+    await click(guest, title);
+    const f = await d;
+    console.log(
+      f.suggestedFilename(),
+      (await (await import("node:fs/promises")).stat(await f.path())).size,
+    );
+  }
+  assert.deepEqual(errors, []);
+  console.log("PASS");
+} finally {
+  console.log((await host.locator("body").innerText()).slice(0, 250));
+  srv.kill();
+  await browser.close();
+}
