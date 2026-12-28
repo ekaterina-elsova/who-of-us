@@ -1,0 +1,13 @@
+node_modules/
+package/
+npm.tgz
+public/build/
+*.sqlite*
+*.png
+*.jpg
+*.log
+.env*
+.local*
+test-results/
+
+public/party.wav
