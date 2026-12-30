@@ -1,7 +1,7 @@
 export const modes = [
   "Чья история?",
   "Кто из нас?",
-  "Угадай ответ",
+  "Чей ответ?",
   "Правда или вымысел",
   "Да или нет?",
 ];
@@ -21,18 +21,7 @@ export function validate(x) {
     !Array.isArray(x.options)
   )
     return "Проверьте вопрос, категорию и режим";
-  if (
-    x.m === 2
-      ? x.options.length < 3 ||
-        x.options.length > 6 ||
-        x.options.some(
-          (o) => typeof o !== "string" || !o.trim() || o.length > 100,
-        ) ||
-        new Set(x.options.map((o) => o.trim().toLowerCase())).size !==
-          x.options.length
-      : x.options.length
-  )
-    return "Для угадывания нужны 3–6 разных вариантов. Для других режимов оставьте варианты пустыми";
+  if (x.options.length) return "Введите только вопрос";
 }
 export function problem(c) {
   if (
@@ -62,13 +51,7 @@ export function problem(c) {
 export function valid(t, a) {
   return (
     a.length === (t.m === 3 ? 3 : 1) &&
-    a.every(
-      (s) =>
-        s.trim() &&
-        (t.m === 4
-          ? ["Да", "Нет"].includes(s)
-          : t.m !== 2 || t.options.includes(s)),
-    ) &&
+    a.every((s) => s.trim() && (t.m !== 4 || ["Да", "Нет"].includes(s))) &&
     new Set(a.map((s) => s.trim().toLowerCase())).size === a.length
   );
 }

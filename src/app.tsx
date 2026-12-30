@@ -1,4 +1,5 @@
-import { levels, companyName, withPacks } from "./packs.mjs";
+import { cleanBank } from "./legacy.mjs";
+import { levels, withPacks } from "./packs.mjs";
 import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { io } from "socket.io-client";
@@ -136,8 +137,10 @@ function Help() {
           из нас?» голосуйте за любого игрока без очков.
         </li>
         <li>
-          У вас 30 секунд. Угадали — получаете 100 очков. Один раз можно
-          рискнуть и получить 200 или потерять 100.
+          В «Чей ответ?» сопоставьте чужие ответы с именами. За каждую верную
+          пару даётся 100 очков. На этот раунд есть 45–80 секунд, удвоение
+          недоступно. В остальных раундах у вас 30 секунд. Угадали — получаете
+          100 очков. Один раз можно рискнуть и получить 200 или потерять 100.
         </li>
         <li>
           В своём раунде можно отдыхать. Если никто не угадает автора истории
@@ -156,8 +159,8 @@ function Help() {
 const initial = {
   title: "Вечеринка",
   ms: [0, 1, 2, 3, 4],
-  adult: [false, false],
-  company: false,
+  adult: [false],
+
   gallery: false,
   n: 5,
   polls: 3,
@@ -166,10 +169,7 @@ const initial = {
 function Settings() {
   const [c, set] = state(config || initial),
     [bank, B] = state(() => {
-      const bank = read("bank", defaults);
-      return bank.some((t) => t.m === 4)
-        ? bank
-        : [...bank, ...defaults.filter((t) => t.m === 4)];
+      return cleanBank(read("bank", null), defaults);
     }),
     [edit, E] = state(false),
     [off, O] = state([]),
@@ -227,20 +227,6 @@ function Settings() {
         </p>
       )}
       <h2>Категории</h2>
-      <button
-        className="company"
-        aria-pressed={c.company}
-        onClick={() => patch({ company: !c.company })}
-      >
-        {c.company ? "✓ " : ""}
-        {companyName}
-      </button>
-      {c.company && (
-        <p>
-          50 вопросов о тех, кто за столом. Вспомните первые впечатления, общие
-          секреты и неловкие встречи.
-        </p>
-      )}
       <div className="row spicy">
         {levels.map((x, j) => (
           <button
@@ -259,9 +245,6 @@ function Settings() {
         <p>
           Только для совершеннолетних.{" "}
           {c.adult[0] ? "18+ — секс, алкоголь и свидания. " : ""}
-          {c.adult[1]
-            ? "Жёсткое — фетиши, измены и откровенные признания."
-            : ""}
         </p>
       )}
       {[...new Set(bank.map((x) => x.cat))].map((x) => (
@@ -277,9 +260,8 @@ function Settings() {
         </label>
       ))}
       <small>
-        В наборе{" "}
-        {withPacks(active).bank.filter((t) => c.ms.includes(t.m)).length}{" "}
-        вопросов для выбранных режимов
+        Вопросов для выбранных режимов —{" "}
+        {withPacks(active).bank.filter((t) => c.ms.includes(t.m)).length}
       </small>
       <button onClick={() => E(true)}>Редактор вопросов · Excel</button>
       {["n", "polls"].map(
@@ -317,7 +299,15 @@ function Settings() {
       <p>
         {error ||
           "На четверых примерно " +
-            ((c.ms.some((m) => m !== 1) ? 4 * c.n : 0) +
+            ((c.ms.some((m) => m !== 1)
+              ? Array.from({ length: c.n }, (_, i) =>
+                  c.ms.filter((m) => m !== 1)[
+                    i % c.ms.filter((m) => m !== 1).length
+                  ] === 2
+                    ? 1
+                    : 4,
+                ).reduce((a, b) => a + b, 0)
+              : 0) +
               (c.ms.includes(1) ? c.polls : 0) +
               (c.gallery ? 4 : 0)) +
             " мин без анкеты и обсуждений"}
@@ -380,16 +370,7 @@ function Editor({ bank, save, close }) {
           value={x.q}
           onChange={(e) => X({ ...x, q: e.target.value })}
         />
-        {x.m === 2 && (
-          <label>
-            Варианты через |
-            <input
-              value={x.options.join("|")}
-              onChange={(e) => X({ ...x, options: e.target.value.split("|") })}
-            />
-          </label>
-        )}
-        {x.m !== 1 && (
+        {x.m !== 2 && x.m !== 1 && (
           <label>
             <input
               type="checkbox"
@@ -727,8 +708,13 @@ function Form({ r }) {
       <h2>{modes[t.m]}</h2>
       <h1>{t.q}</h1>
       {t.m === 3 && <p>Напишите два правдивых ответа и один выдуманный.</p>}
-      {t.m === 2 || t.m === 4
-        ? (t.m === 4 ? ["Да", "Нет"] : t.options).map((o) => (
+      {t.m === 2 && (
+        <p>
+          Все получат этот вопрос. Напишите ответ своими словами, без подписи.
+        </p>
+      )}
+      {t.m === 4
+        ? ["Да", "Нет"].map((o) => (
             <button
               key={o}
               aria-pressed={a[i][0] === o}
@@ -833,8 +819,8 @@ function Lobby({ r }) {
               ? "Для фотораунда нужно минимум три игрока"
               : pair
                 ? r.only
-                  ? "Для историй нужен третий игрок"
-                  : "Вдвоём играем без угадывания автора"
+                  ? "Для угадывания авторов нужен третий игрок"
+                  : "Вдвоём играем без «Чей ответ?» и «Чья история?»"
                 : can
                   ? "Все в сборе!"
                   : "Ждём остальных игроков"}
@@ -845,7 +831,7 @@ function Lobby({ r }) {
             onClick={() => {
               if (
                 !pair ||
-                confirm("Сыграть без историй? Ответы на них не будут показаны.")
+                confirm("Продолжить без «Чей ответ?» и «Чья история?»?")
               )
                 send({ type: "start", pair });
             }}
@@ -898,23 +884,27 @@ function Round({ r }) {
       <article>
         <small>
           {t.snap ? "Фотораунд" : modes[t.m]}{" "}
-          {t.m >= 2 && "· " + name(t.author)}
+          {t.author && t.m >= 2 && "· " + name(t.author)}
         </small>
         {live && (
           <h1 className="instruction">
-            {t.mine
-              ? "Это ваш раунд. Ждите ответов друзей"
-              : t.chosen
-                ? "Голос принят"
-                : t.snap
-                  ? "Выберите, из чьей галереи этот снимок"
-                  : [
-                      "Выберите автора истории",
-                      "Проголосуйте за одного из игроков",
-                      "Угадайте ответ игрока " + name(t.author),
-                      "Проголосуйте за неправду",
-                      "Как отвечает " + name(t.author) + " — да или нет?",
-                    ][t.m]}
+            {t.match
+              ? t.chosen
+                ? "Ответы приняты"
+                : "Сопоставьте ответы с именами"
+              : t.mine
+                ? "Это ваш раунд. Ждите ответов друзей"
+                : t.chosen
+                  ? "Голос принят"
+                  : t.snap
+                    ? "Выберите, из чьей галереи этот снимок"
+                    : [
+                        "Выберите автора истории",
+                        "Проголосуйте за одного из игроков",
+                        "Угадайте ответ игрока " + name(t.author),
+                        "Проголосуйте за неправду",
+                        "Как отвечает " + name(t.author) + " — да или нет?",
+                      ][t.m]}
           </h1>
         )}
         {!t.snap && <h2 className="prompt">{t.q}</h2>}
@@ -923,76 +913,84 @@ function Round({ r }) {
         )}
         {t.story && <h2>«{t.story}»</h2>}
       </article>
-      {allowed && t.m !== 1 && !r.used && (
-        <button aria-pressed={double} onClick={() => D(!double)}>
-          {double ? "✓ Ставка ×2 · отменить" : "Удвоить очки ×2"}
-        </button>
-      )}
-      {live && (
-        <p>
-          {t.chosen
-            ? "Голос принят. "
-            : t.mine
-              ? "Твой раунд. Голосовать не нужно. "
-              : ""}
-          Голосов {t.count} из {ps.length - Number(t.m !== 1)}
-        </p>
-      )}
-      {!live && (
-        <h2>
-          {t.m === 1
-            ? total
-              ? "Выбор компании"
-              : "Никто не успел"
-            : t.m === 0
-              ? "Автор — " + name(t.author)
-              : (t.m === 3 ? "Выдумка — " : "Ответ — ") + t.correct}
-        </h2>
-      )}
-      <div className={t.m < 2 ? "players" : ""}>
-        {t.options.map((o) => {
-          const win =
-            !live &&
-            (t.m === 1 ? max > 0 && voters(o).length === max : t.correct === o);
-          return (
-            <button
-              key={o}
-              className={"choice " + (win ? "win" : "")}
-              disabled={!allowed}
-              aria-pressed={live && o === t.chosen}
-              onClick={() =>
-                send({ type: "vote", id: t.id, choice: o, double })
-              }
-            >
-              {t.m < 2 && <Doll p={person(o)} />}
-              <span>
-                {win ? "★ " : ""}
-                {t.m < 2 ? name(o) : o}
-              </span>
-              {!live && (
-                <small>
-                  {t.m === 1 && total
-                    ? Math.round((voters(o).length * 100) / total) + "% "
-                    : ""}
-                  {voters(o)
-                    .map(
-                      (p) =>
-                        p.name +
-                        (p.id === t.author
-                          ? " (маскировка)"
-                          : t.m === 1
-                            ? ""
-                            : " " +
-                              (t.votes[p.id].delta >= 0 ? "+" : "") +
-                              t.votes[p.id].delta),
-                    )
-                    .join(", ")}
-                </small>
-              )}
+      {t.match ? (
+        <Matching r={r} />
+      ) : (
+        <>
+          {allowed && t.m !== 1 && !r.used && (
+            <button aria-pressed={double} onClick={() => D(!double)}>
+              {double ? "✓ Ставка ×2 · отменить" : "Удвоить очки ×2"}
             </button>
-          );
-        })}
-      </div>
+          )}
+          {live && (
+            <p>
+              {t.chosen
+                ? "Голос принят. "
+                : t.mine
+                  ? "Твой раунд. Голосовать не нужно. "
+                  : ""}
+              Голосов {t.count} из {ps.length - Number(t.m !== 1)}
+            </p>
+          )}
+          {!live && (
+            <h2>
+              {t.m === 1
+                ? total
+                  ? "Выбор компании"
+                  : "Никто не успел"
+                : t.m === 0
+                  ? "Автор — " + name(t.author)
+                  : (t.m === 3 ? "Выдумка — " : "Ответ — ") + t.correct}
+            </h2>
+          )}
+          <div className={t.m < 2 ? "players" : ""}>
+            {t.options.map((o) => {
+              const win =
+                !live &&
+                (t.m === 1
+                  ? max > 0 && voters(o).length === max
+                  : t.correct === o);
+              return (
+                <button
+                  key={o}
+                  className={"choice " + (win ? "win" : "")}
+                  disabled={!allowed}
+                  aria-pressed={live && o === t.chosen}
+                  onClick={() =>
+                    send({ type: "vote", id: t.id, choice: o, double })
+                  }
+                >
+                  {t.m < 2 && <Doll p={person(o)} />}
+                  <span>
+                    {win ? "★ " : ""}
+                    {t.m < 2 ? name(o) : o}
+                  </span>
+                  {!live && (
+                    <small>
+                      {t.m === 1 && total
+                        ? Math.round((voters(o).length * 100) / total) + "% "
+                        : ""}
+                      {voters(o)
+                        .map(
+                          (p) =>
+                            p.name +
+                            (p.id === t.author
+                              ? " (маскировка)"
+                              : t.m === 1
+                                ? ""
+                                : " " +
+                                  (t.votes[p.id].delta >= 0 ? "+" : "") +
+                                  t.votes[p.id].delta),
+                        )
+                        .join(", ")}
+                    </small>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
       {!live && (
         <>
           {t.bonus && <p>Никто не угадал! Автору +100</p>}
@@ -1036,9 +1034,16 @@ function Final({ r, go }) {
     );
     return {
       ...p,
-      num: votes.length,
+      num: votes.reduce((n, t) => n + (t.match ? r.players.length - 1 : 1), 0),
       counts: [
-        votes.filter((t) => t.votes[p.id].choice === t.correct).length,
+        votes.reduce(
+          (n, t) =>
+            n +
+            (t.match
+              ? t.votes[p.id].hits
+              : Number(t.votes[p.id].choice === t.correct)),
+          0,
+        ),
         r.history.filter((t) => t.bonus && t.author === p.id).length,
         r.history
           .filter((t) => t.m === 1)
@@ -1353,6 +1358,98 @@ function Podium({ r }) {
           </div>
         ))}
       </div>
+    </section>
+  );
+}
+
+function Matching({ r }) {
+  const { t, players, me } = r,
+    live = r.phase === "vote";
+  const [draft, set] = state(() =>
+    t.options.map((_, i) => (i === t.ownIndex ? me : "")),
+  );
+  const names = (id) => players.find((p) => p.id === id)?.name;
+  const ids = t.chosen || draft;
+  function pick(i, id) {
+    const next = [...draft],
+      old = next.indexOf(id);
+    if (id && old !== -1) next[old] = draft[i];
+    next[i] = id;
+    set(next);
+  }
+  return (
+    <section className="matching">
+      {live && (
+        <p>
+          Готовы {t.count} из {players.length}{" "}
+          {me && !t.chosen && " · Ваш ответ уже отмечен"}
+        </p>
+      )}
+      <div className="matchgrid">
+        {t.options.map((text, i) => (
+          <div className="pair" key={i}>
+            <span>
+              {i + 1}. {text}
+            </span>
+            {!live ? (
+              <b>{names(t.owners[i])}</b>
+            ) : (
+              me &&
+              (t.chosen || i === t.ownIndex ? (
+                <b>
+                  {names(ids[i])}
+                  {i === t.ownIndex ? " · вы" : ""}
+                </b>
+              ) : (
+                <select
+                  aria-label={"Автор ответа " + (i + 1)}
+                  value={draft[i]}
+                  onChange={(e) => pick(i, e.target.value)}
+                >
+                  <option value="">Кто это написал?</option>
+                  {players
+                    .filter((p) => p.id !== me)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                        {draft.includes(p.id) && draft[i] !== p.id
+                          ? " · поменять"
+                          : ""}
+                      </option>
+                    ))}
+                </select>
+              ))
+            )}
+          </div>
+        ))}
+      </div>
+      {live && me && !t.chosen && (
+        <button
+          className="hot"
+          disabled={draft.includes("")}
+          onClick={() => send({ type: "vote", choice: draft, id: t.id })}
+        >
+          Отправить пары
+        </button>
+      )}
+      {!live &&
+        players.map((p) => {
+          const v = t.votes[p.id];
+          return v ? (
+            <details key={p.id}>
+              <summary>
+                {p.name} · {v.hits} из {players.length - 1} · +{v.delta}
+              </summary>
+              {v.choice.map((id, i) =>
+                id === p.id ? null : (
+                  <p key={i}>
+                    {i + 1}. {t.options[i]} → {names(id)}
+                  </p>
+                ),
+              )}
+            </details>
+          ) : null;
+        })}
     </section>
   );
 }

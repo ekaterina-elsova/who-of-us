@@ -94,6 +94,12 @@ export async function album(r, stats, awards, pdf) {
   for (const [i, t] of r.history.entries()) {
     y += 20;
     line(i + 1 + ". " + t.q, "#dfff00");
+    if (t.match) {
+      t.options.forEach((text, j) => line(name(t.owners[j]) + " — " + text));
+      for (const [id, v] of Object.entries(t.votes))
+        line(name(id) + " · верных пар " + v.hits);
+      continue;
+    }
     if (t.author) line(name(t.author) + " — " + (t.story || t.correct));
     if (t.m === 3) line(t.options.join(" / "));
     for (const [id, v] of Object.entries(t.votes))

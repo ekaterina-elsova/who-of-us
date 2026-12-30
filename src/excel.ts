@@ -1,12 +1,6 @@
 import Excel from "exceljs";
 import { modes, validate } from "./questions.mjs";
-const headers = [
-  "Категория",
-  "Механика",
-  "Вопрос",
-  "Выдача",
-  ...Array.from({ length: 6 }, (_, i) => "Вариант " + (i + 1)),
-];
+const headers = ["Категория", "Механика", "Вопрос", "Выдача"];
 export async function download(bank) {
   const book = new Excel.Workbook(),
     sheet = book.addWorksheet("Вопросы");
@@ -49,8 +43,8 @@ export async function load(file) {
     const t = {
       cat,
       q,
-      m: modes.indexOf(m),
-      common: k === "Общий",
+      m: m === "Угадай ответ" ? 2 : modes.indexOf(m),
+      common: m === "Угадай ответ" || m === "Чей ответ?" || k === "Общий",
       options: options.filter(Boolean),
     };
     if (

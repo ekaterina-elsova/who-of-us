@@ -117,18 +117,13 @@ test("Да или нет — ответ скрыт до раскрытия, го
   assert.equal(view(r, r.screen).t.correct, "Нет");
 });
 test("Каждый взрослый набор подключается отдельно", () => {
-  for (const adult of [
-    [false, false],
-    [false, true],
-    [true, false],
-    [true, true],
-  ]) {
+  for (const adult of [[false], [true]]) {
     const r = create(
       { ms: [4], n: 2, polls: 1, title: "Тест", bank: defaults, adult },
       "111111",
     );
     const p = join(r, "a", { name: "А", look: 1 });
-    for (let i = 0; i < 2; i++)
+    for (let i = 0; i < 1; i++)
       assert.equal(
         p.tasks.some((t) => t.tier === i),
         adult[i],
@@ -148,4 +143,51 @@ test("Фоторежим работает без текстовых вопрос
   start(r);
   assert.equal(r.total, 3);
   assert.ok(r.round.snap);
+});
+
+test("Чей ответ — одна общая выдача, тайна авторов, перестановка одинаковых ответов", () => {
+  const r = create(
+    { ms: [2], n: 1, polls: 1, title: "Пары", bank: defaults },
+    "123456",
+  );
+  for (const key of ["a", "b", "c"]) {
+    const p = join(r, key, { name: key, look: 1 });
+    assert.equal(p.tasks[0].q, r.players[0].tasks[0].q);
+    act(r, key, {
+      type: "answers",
+      data: [[key === "a" ? "Дом" : key === "b" ? "СОН" : " сон "]],
+      ready: true,
+    });
+  }
+  start(r);
+  assert.equal(r.total, 1);
+  const t = view(r, r.screen).t;
+  assert.equal(t.owners, undefined);
+  assert.equal(t.ownIndex, undefined);
+  assert.equal(t.options.length, 3);
+  const [a, b, c] = r.players;
+  const vote = (choice) => ({ id: t.id, type: "vote", choice });
+  assert.throws(() => act(r, "a", vote([a.id, a.id, a.id])));
+  const swapped = r.round.owners.map((id) =>
+    id === a.id ? id : id === b.id ? c.id : b.id,
+  );
+  assert.throws(() => act(r, "b", vote(swapped)));
+  act(r, "a", vote(swapped));
+  assert.deepEqual(view(r, "a").t.chosen, swapped);
+  assert.equal(view(r, "ghost").t.chosen, undefined);
+  act(r, "b", vote(r.round.owners));
+  act(
+    r,
+    "c",
+    vote(
+      r.round.owners.map((id) =>
+        id === c.id ? id : id === a.id ? b.id : a.id,
+      ),
+    ),
+  );
+  assert.equal(r.phase, "reveal");
+  assert.deepEqual(
+    r.players.map((p) => p.score),
+    [200, 200, 0],
+  );
 });

@@ -85,12 +85,10 @@ export function Crop({ img, save, cancel }) {
   );
 }
 export function Gallery({ r, send, notify }) {
-  const [candidate, C] = useState(""),
-    [busy, B] = useState(false);
+  const [busy, B] = useState(false);
   async function choose(e) {
-    const files = Array.from(e.target.files) as File[];
-    if (!files.length) return;
-    const f = files[Math.floor(Math.random() * files.length)];
+    const f = e.currentTarget.files?.[0];
+    if (!f) return;
     const im = new Image();
     im.src = URL.createObjectURL(f);
     B(true);
@@ -106,7 +104,9 @@ export function Gallery({ r, send, notify }) {
         result = canvas.toDataURL("image/jpeg", q);
         if (result.length < 325000) break;
       }
-      C(result);
+      if (result.length >= 325000)
+        return notify("Фото слишком большое. Выберите другой снимок.");
+      send({ type: "snap", snap: result });
     } catch {
       notify("Не удалось открыть этот снимок");
     } finally {
@@ -119,41 +119,23 @@ export function Gallery({ r, send, notify }) {
     <details className="gallery" open={!r.snap}>
       <summary>Случайное фото из галереи {r.snap ? "✓" : ""}</summary>
       <p>
-        Выберите несколько снимков. Один выпадет случайно. Только после
-        подтверждения его увидят игроки и зрители во время раунда.
+        Выберите одно случайное фото. Оно сразу добавится в игру. Во время
+        раунда его увидят игроки и зрители.
       </p>
       <label className="chrome file">
-        {busy ? "Выбираем…" : "Выбрать из галереи"}
-        <input
-          type="file"
-          multiple
-          accept="image/*"
-          disabled={busy}
-          onChange={choose}
-        />
+        {busy ? "Загружаем…" : r.snap ? "Заменить фото" : "Выбрать одно фото"}
+        <input type="file" accept="image/*" disabled={busy} onChange={choose} />
       </label>
-      {(candidate || r.snap) && (
-        <img
-          className="snap"
-          src={candidate || r.snap}
-          alt="Ваше фото для раунда"
-        />
-      )}
-      {candidate ? (
+      {r.snap && (
         <>
+          <img className="snap" src={r.snap} alt="Ваше фото для раунда" />
           <button
-            onClick={() => send({ type: "snap", snap: candidate }, () => C(""))}
+            disabled={busy}
+            onClick={() => send({ type: "snap", snap: "" })}
           >
-            Добавить в игру
-          </button>
-          <button onClick={() => C("")}>Отмена</button>
-        </>
-      ) : (
-        r.snap && (
-          <button onClick={() => send({ type: "snap", snap: "" })}>
             Убрать фото
           </button>
-        )
+        </>
       )}
     </details>
   );

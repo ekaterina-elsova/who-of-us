@@ -55,12 +55,9 @@ try {
   await selects.nth(0).selectOption("4");
   await selects.nth(1).selectOption("1");
   await click(host, "Случайное фото из галереи");
-  await host.getByText(/В наборе 100 вопросов/).waitFor();
-  await click(host, "Палево компании");
-  await host.getByText(/В наборе 150 вопросов/).waitFor();
+  await host.getByText(/Вопросов для выбранных режимов — 31/).waitFor();
   await click(host, "18+");
-  await click(host, "18+ жёсткое");
-  await host.getByText(/В наборе 250 вопросов/).waitFor();
+  await host.getByText(/Вопросов для выбранных режимов — 59/).waitFor();
   await host.locator(".hot").click();
   const code = await host.locator(".code").innerText();
   const tv = host;
@@ -83,11 +80,13 @@ try {
       .fill(["Ведущий", "Лена", "Дима"][j]);
     if (j === 1) await p.screenshot({ path: "profile.png" });
     await click(p, "К анкете");
-    await p.locator(".gallery input").setInputFiles(["home.png", "crop.png"]);
-    await click(p, "Добавить в игру");
+    const picker = p.locator(".gallery input");
+    if ((await picker.getAttribute("multiple")) !== null)
+      throw Error("Доступен выбор нескольких фото");
+    await picker.setInputFiles("home.png");
     for (let i = 0; i < 4; i++) {
       await p.locator('progress[value="' + (i + 1) + '"]').waitFor();
-      if (i === 1 || i === 3)
+      if (i === 3)
         await p
           .locator("button[aria-pressed]:not(.audio button)")
           .first()
@@ -102,8 +101,8 @@ try {
   await guest.reload();
   await guest.locator(".board").waitFor();
   await click(host, "Начать игру");
-  for (let i = 1; i <= 16; i++) {
-    await tv.getByText("Раунд " + i + " / 16", { exact: true }).waitFor();
+  for (let i = 1; i <= 14; i++) {
+    await tv.getByText("Раунд " + i + " / 14", { exact: true }).waitFor();
     if (i === 1) {
       const ghost = await open("/?room=" + code);
       await ghost.getByText(/Призрак/).waitFor();
@@ -114,17 +113,24 @@ try {
       await tv.locator(".reaction").nth(39).waitFor();
       await guest.locator(".back").click();
       await guest.getByText(/Вернуться в комнату/).click();
-      await guest.locator(".choice").first().waitFor();
+      await guest.locator(".choice,.pair").first().waitFor();
       await tv.screenshot({ path: "tv.png" });
       assert.equal(await tv.locator("button.choice:enabled").count(), 0);
     }
     for (const p of all) {
-      await p.getByText("Раунд " + i + " / 16", { exact: true }).waitFor();
+      await p.getByText("Раунд " + i + " / 14", { exact: true }).waitFor();
+      if (await p.locator(".matching").count()) {
+        const selects = p.locator(".matching select");
+        for (const [k, el] of (await selects.all()).entries())
+          await el.selectOption({ index: k + 1 });
+        await click(p, "Отправить пары");
+        continue;
+      }
       const btn = p.locator("button.choice:enabled").first();
       if (await btn.count()) await btn.click();
     }
     await host
-      .getByText(i === 16 ? "К итогам" : "Дальше", { exact: true })
+      .getByText(i === 14 ? "К итогам" : "Дальше", { exact: true })
       .click();
   }
   await tv.locator(".podium").waitFor();

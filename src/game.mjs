@@ -131,14 +131,31 @@ function start(r, pair) {
     "Нужно минимум двое готовых игроков. Дождитесь всех",
   );
   check(
-    ps.length > 2 || !c.ms.includes(0) || pair,
+    ps.length > 2 || !c.ms.some((m) => m === 0 || m === 2) || pair,
     "Подтвердите игру без историй",
   );
   const ids = ps.map((p) => p.id),
     queue = [];
   for (const p of ps)
     p.tasks.forEach(({ m, q, options }, i) => {
-      if (m === 0 && ps.length < 3) return;
+      if ((m === 0 || m === 2) && ps.length < 3) return;
+      if (m === 2) {
+        if (p !== ps[0]) return;
+        const entries = shuffle(
+          ps.map((player) => ({
+            text: player.answers[i][0].trim(),
+            id: player.id,
+          })),
+        );
+        queue.push({
+          m,
+          q,
+          match: true,
+          options: entries.map((x) => x.text),
+          owners: entries.map((x) => x.id),
+        });
+        return;
+      }
       const a = p.answers[i];
       queue.push({
         m,
@@ -188,10 +205,13 @@ function next(r) {
   let i = r.queue.findIndex(
     (x) => !x.author || x.author !== r.history.at(-1)?.author,
   );
+  const current = r.queue.splice(Math.max(0, i), 1)[0];
   r.round = {
-    ...r.queue.splice(Math.max(0, i), 1)[0],
+    ...current,
     id: randomUUID(),
-    until: Date.now() + 30000,
+    until:
+      Date.now() +
+      (current.match ? Math.max(45, 10 * r.players.length) * 1000 : 30000),
     votes: {},
   };
   r.phase = "vote";
@@ -205,6 +225,17 @@ export function reveal(r) {
     const v = t.votes[p.id];
     if (!v || p.id === t.author || t.m === 1) continue;
     votes++;
+    if (t.match) {
+      const norm = (s) => s.trim().replace(/\s+/g, " ").toLowerCase();
+      v.hits = v.choice.filter(
+        (id, i) =>
+          id !== p.id &&
+          norm(t.options[i]) === norm(t.options[t.owners.indexOf(id)]),
+      ).length;
+      v.delta = 100 * v.hits;
+      p.score += v.delta;
+      continue;
+    }
     const hit = v.choice === t.correct;
     if (hit) hits++;
     v.delta = hit ? (v.double ? 200 : 100) : v.double ? -100 : 0;
@@ -274,11 +305,17 @@ export function act(r, key, a) {
       r.phase === "vote" &&
       Date.now() < t.until &&
       !t.votes[p.id] &&
-      t.options.includes(a.choice) &&
+      (t.match
+        ? Array.isArray(a.choice) &&
+          a.choice.length === r.players.length &&
+          new Set(a.choice).size === r.players.length &&
+          r.players.every((x) => a.choice.includes(x.id)) &&
+          a.choice[t.owners.indexOf(p.id)] === p.id
+        : t.options.includes(a.choice)) &&
       p.id !== t.author,
     "Голос уже принят или время вышло",
   );
-  const double = !!a.double && t.m !== 1 && t.author !== p.id;
+  const double = !t.match && !!a.double && t.m !== 1 && t.author !== p.id;
   check(!double || !p.used);
   if (double) p.used = true;
   t.votes[p.id] = { choice: a.choice, double };
@@ -323,15 +360,16 @@ export function view(r, key) {
       snap: p?.snap,
       tasks: p?.tasks,
       answers: p?.answers,
-      pair: r.c.ms.includes(0),
-      only: r.c.ms.length === 1 && r.c.ms[0] === 0,
+      pair: r.c.ms.some((m) => m === 0 || m === 2),
+      only: r.c.ms.every((m) => m === 0 || m === 2) && !r.c.gallery,
     };
   if (r.phase === "done")
     return {
       ...state,
       history: p
         ? r.history.map(({ snap, ...t }) => t)
-        : r.history.map(({ m, votes, author, bonus, correct }) => ({
+        : r.history.map(({ m, votes, author, bonus, correct, match }) => ({
+            match,
             m,
             votes,
             author,
@@ -353,6 +391,8 @@ export function view(r, key) {
       options: t.options,
       until: t.until,
       count: Object.keys(t.votes).length,
+      match: t.match,
+      ownIndex: t.match && p ? t.owners.indexOf(p.id) : undefined,
       chosen: t.votes[p?.id]?.choice,
     },
   };
