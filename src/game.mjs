@@ -12,28 +12,45 @@ function shuffle(a) {
   }
   return a;
 }
+// Cycle through enabled categories, falling back when a custom set runs out.
+function rotation(bank) {
+  const categories = [...new Set(bank.map((t) => t.cat))];
+  return [
+    ...shuffle(
+      categories.filter((cat) =>
+        bank.some((t) => t.cat === cat && t.tier != null),
+      ),
+    ),
+    ...shuffle(
+      categories.filter(
+        (cat) => !bank.some((t) => t.cat === cat && t.tier != null),
+      ),
+    ),
+  ];
+}
+function pick(left, order, common) {
+  const index = order.findIndex((cat) => left.some((t) => t.cat === cat));
+  const cat = order.splice(index, 1)[0];
+  order.push(cat);
+  return (
+    left.find((t) => t.cat === cat && t.common === common) ||
+    left.find((t) => t.cat === cat)
+  );
+}
 export function create(c, code) {
   c = withPacks(c);
   const err = problem(c);
   check(!err, err);
   const ms = c.ms.filter((m) => m !== 1),
     plan = [],
-    pool = shuffle(c.bank);
+    pool = shuffle(c.bank),
+    order = rotation(c.bank);
   for (let i = 0; ms.length && i < c.n; i++) {
     const m = ms[i % ms.length],
       left = pool.filter((x) => x.m === m);
-    const tiers = [0, 1].filter((k) => c.adult?.[k] === true);
-    const x =
-      left.find(
-        (t) =>
-          tiers.length &&
-          t.tier === tiers[i % tiers.length] &&
-          i < tiers.length,
-      ) ||
-      left.find((x) => x.common === (i % 2 === (c.individual ? 1 : 0))) ||
-      left[0];
+    const x = pick(left, order, i % 2 === (c.individual ? 1 : 0));
     pool.splice(pool.indexOf(x), 1);
-    plan.push(x.common ? x : { m, tier: x.tier });
+    plan.push(x.common ? x : { m, tier: x.tier, cat: x.cat });
   }
   return {
     code,
@@ -77,7 +94,10 @@ export function join(r, key, a) {
     x.q
       ? x
       : pool.splice(
-          pool.findIndex((y) => y.m === x.m && y.tier === x.tier),
+          pool.findIndex(
+            (y) =>
+              y.m === x.m && y.tier === x.tier && (!x.cat || x.cat === y.cat),
+          ),
           1,
         )[0],
   );
@@ -145,11 +165,15 @@ function start(r, pair) {
           correct: p.id,
           author: p.id,
         });
-  if (c.ms.includes(1))
-    for (const t of shuffle(c.bank.filter((x) => x.m === 1))
-      .sort((a, b) => Number(b.tier != null) - Number(a.tier != null))
-      .slice(0, c.polls))
+  if (c.ms.includes(1)) {
+    const polls = shuffle(c.bank.filter((x) => x.m === 1));
+    const order = rotation(polls);
+    for (let i = 0; i < c.polls; i++) {
+      const t = pick(polls, order, true);
+      polls.splice(polls.indexOf(t), 1);
       queue.push({ m: 1, q: t.q, options: ids });
+    }
+  }
   check(queue.length, "Для историй нужен третий участник");
   r.queue = shuffle(queue);
   r.total = queue.length;

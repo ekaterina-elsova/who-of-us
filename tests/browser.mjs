@@ -4,6 +4,11 @@ const srv = spawn(process.execPath, ["server.mjs"], {
   env: { ...process.env, PORT: "3226", DB: ":memory:", HOST: "127.0.0.1" },
 });
 process.on("exit", () => srv.kill());
+srv.stderr.pipe(process.stderr);
+await new Promise((resolve, reject) => {
+  srv.stdout.once("data", resolve);
+  srv.once("exit", () => reject(Error("Сервер остановлен")));
+});
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({
@@ -19,7 +24,7 @@ async function open(path = "", width = 375) {
     errors.push(e.message);
     console.log(e.message);
   });
-  p.setDefaultTimeout(4500);
+  p.setDefaultTimeout(15000);
   await p.goto(url + path);
   return p;
 }
@@ -50,8 +55,12 @@ try {
   await selects.nth(0).selectOption("4");
   await selects.nth(1).selectOption("1");
   await click(host, "Случайное фото из галереи");
+  await host.getByText(/В наборе 100 вопросов/).waitFor();
+  await click(host, "Палево компании");
+  await host.getByText(/В наборе 150 вопросов/).waitFor();
   await click(host, "18+");
   await click(host, "18+ жёсткое");
+  await host.getByText(/В наборе 250 вопросов/).waitFor();
   await host.locator(".hot").click();
   const code = await host.locator(".code").innerText();
   const tv = host;

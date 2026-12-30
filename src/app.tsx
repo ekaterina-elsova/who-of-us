@@ -1,4 +1,4 @@
-import { levels, withPacks } from "./packs.mjs";
+import { levels, companyName, withPacks } from "./packs.mjs";
 import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { io } from "socket.io-client";
@@ -157,6 +157,7 @@ const initial = {
   title: "Вечеринка",
   ms: [0, 1, 2, 3, 4],
   adult: [false, false],
+  company: false,
   gallery: false,
   n: 5,
   polls: 3,
@@ -226,6 +227,20 @@ function Settings() {
         </p>
       )}
       <h2>Категории</h2>
+      <button
+        className="company"
+        aria-pressed={c.company}
+        onClick={() => patch({ company: !c.company })}
+      >
+        {c.company ? "✓ " : ""}
+        {companyName}
+      </button>
+      {c.company && (
+        <p>
+          50 вопросов о тех, кто за столом. Вспомните первые впечатления, общие
+          секреты и неловкие встречи.
+        </p>
+      )}
       <div className="row spicy">
         {levels.map((x, j) => (
           <button
@@ -243,8 +258,10 @@ function Settings() {
       {c.adult.some(Boolean) && (
         <p>
           Только для совершеннолетних.{" "}
-          {c.adult[0] ? "18+ — флирт и свидания. " : ""}
-          {c.adult[1] ? "Жёсткое — секс, ревность и личные признания." : ""}
+          {c.adult[0] ? "18+ — секс, алкоголь и свидания. " : ""}
+          {c.adult[1]
+            ? "Жёсткое — фетиши, измены и откровенные признания."
+            : ""}
         </p>
       )}
       {[...new Set(bank.map((x) => x.cat))].map((x) => (
@@ -259,6 +276,11 @@ function Settings() {
           {x}
         </label>
       ))}
+      <small>
+        В наборе{" "}
+        {withPacks(active).bank.filter((t) => c.ms.includes(t.m)).length}{" "}
+        вопросов для выбранных режимов
+      </small>
       <button onClick={() => E(true)}>Редактор вопросов · Excel</button>
       {["n", "polls"].map(
         (k, i) =>
@@ -406,6 +428,16 @@ function Editor({ bank, save, close }) {
       <button onClick={close}>К настройкам</button>
       <h1>Вопросы</h1>
       <button onClick={() => start(bank.length)}>Добавить вопрос</button>
+      <button
+        onClick={() =>
+          put([
+            ...bank,
+            ...defaults.filter((t) => !bank.some((x) => x.q === t.q)),
+          ])
+        }
+      >
+        Добавить недостающие встроенные вопросы
+      </button>
       <button onClick={async () => (await import("./excel")).download(bank)}>
         Скачать набор
       </button>
