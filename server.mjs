@@ -1,10 +1,11 @@
+import { catalog, voiceFile } from "./src/announcer.mjs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { randomInt, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { Server } from "socket.io";
-import { create, join, act, reveal, view } from "./src/game.mjs";
+import { create, join, act, reveal, view, advanceShow } from "./src/game.mjs";
 const port = Number(process.env.PORT || 3000);
 const lan = Object.entries(networkInterfaces())
   .sort(
@@ -34,14 +35,22 @@ const http = createServer(async (req, res) => {
     res.end(JSON.stringify(lan));
     return;
   }
+  if (path === "/voices") {
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Cache-Control", "no-store");
+    res.end(JSON.stringify(catalog()));
+    return;
+  }
+  const clip = voiceFile(path);
   const file = path === "/" ? "/index.html" : path;
   if (
-    /^\/(index\.html|party\.mp3|look[0-5]\.webp|build\/[\w.-]+\.(js|css|woff2))$/.test(
+    clip ||
+    /^\/(index\.html|party\.mp3|track[0-6]\.mp3|look[0-9]\.webp|build\/[\w.-]+\.(js|css|woff2))$/.test(
       file,
     )
   )
     try {
-      const body = await readFile("public" + file);
+      const body = await readFile(clip || "public" + file);
       res.setHeader(
         "Content-Type",
         {
@@ -49,10 +58,31 @@ const http = createServer(async (req, res) => {
           html: "text/html; charset=utf-8",
           css: "text/css",
           woff2: "font/woff2",
+          m4a: "audio/mp4",
           mp3: "audio/mpeg",
           webp: "image/webp",
         }[file.split(".").pop()],
       );
+      if (clip || file.endsWith(".mp3")) {
+        res.setHeader("Accept-Ranges", "bytes");
+        const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
+        if (range) {
+          const start = Number(range[1]),
+            end = Math.min(
+              Number(range[2] || body.length - 1),
+              body.length - 1,
+            );
+          if (start > end)
+            return res
+              .writeHead(416, { "Content-Range": "bytes */" + body.length })
+              .end();
+          res.writeHead(206, {
+            "Content-Range": "bytes " + start + "-" + end + "/" + body.length,
+            "Content-Length": end - start + 1,
+          });
+          return res.end(body.subarray(start, end + 1));
+        }
+      }
       res.end(body);
       return;
     } catch {}
@@ -162,7 +192,10 @@ io.on("connection", (s) => {
         ) {
           for (const c of clients(r)) c.emit("reaction", a.icon);
           return cb({});
-        } else act(r, key, a);
+        } else {
+          if (a.type === "start") r.showEnabled = true;
+          act(r, key, a);
+        }
       }
       s.data = { code, key };
       cb({ code, key, ghost: key === "ghost" });
@@ -187,6 +220,7 @@ function tick() {
       }
       continue;
     }
+    if (advanceShow(r, now)) publish(r);
     if (r.phase === "vote" && now >= r.round.until) {
       reveal(r);
       publish(r);
@@ -205,7 +239,7 @@ function tick() {
   }
 }
 tick();
-setInterval(tick, 500);
+setInterval(tick, 200);
 http.listen(port, process.env.HOST || "0.0.0.0", () =>
   console.log("http://localhost:" + port, ...lan),
 );

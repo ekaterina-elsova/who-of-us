@@ -106,7 +106,7 @@ export function Gallery({ r, send, notify }) {
       }
       if (result.length >= 325000)
         return notify("Фото слишком большое. Выберите другой снимок.");
-      send({ type: "snap", snap: result });
+      send({ type: "snap", id: r.roundId, snap: result });
     } catch {
       notify("Не удалось открыть этот снимок");
     } finally {
@@ -131,7 +131,7 @@ export function Gallery({ r, send, notify }) {
           <img className="snap" src={r.snap} alt="Ваше фото для раунда" />
           <button
             disabled={busy}
-            onClick={() => send({ type: "snap", snap: "" })}
+            onClick={() => send({ type: "snap", id: r.roundId, snap: "" })}
           >
             Убрать фото
           </button>

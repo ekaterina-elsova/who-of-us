@@ -1,3 +1,4 @@
+import { roundModes } from "./packs.mjs";
 export const modes = [
   "Чья история?",
   "Кто из нас?",
@@ -41,9 +42,9 @@ export function problem(c) {
     return "Проверьте название, режимы, вопросы и длину партии";
   const ms = c.ms.filter((m) => m !== 1);
   if (c.n < ms.length) return "Увеличьте число вопросов до " + ms.length;
+  const plan = roundModes(c);
   for (const m of c.ms) {
-    const need =
-      m === 1 ? c.polls : Math.ceil((c.n - ms.indexOf(m)) / ms.length);
+    const need = m === 1 ? c.polls : plan.filter((mode) => mode === m).length;
     if (c.bank.filter((x) => x.m === m).length < need)
       return modes[m] + " Нужно вопросов: " + need;
   }

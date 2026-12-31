@@ -71,18 +71,11 @@ export async function album(r, stats, awards, pdf) {
     );
   }
   y += pdf ? Math.ceil(people.length / 4) * 225 + 40 : 600;
-  for (const p of people)
-    line(
-      p.name +
-        " · " +
-        p.score +
-        " очк. · Угадано " +
-        p.counts[0] +
-        " из " +
-        p.num,
-    );
-  for (const a of awards)
-    if (pdf || a.includes(people[0].name)) line(a, "#dfff00");
+  for (const p of people) {
+    line(p.name + " · " + p.title, "#dfff00");
+    line(p.place + " место · " + p.score + " очк. · Угадано " + p.accuracy);
+  }
+  if (pdf) for (const a of awards) line(a, "#dfff00");
   if (!pdf) {
     const a = document.createElement("a");
     a.href = cv.toDataURL();

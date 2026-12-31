@@ -6,21 +6,29 @@ export const looks = [
   "Ёлка",
   "Принцесса",
   "Космонавт",
+  "Лимонная карамель",
+  "Шоколадное сердце",
+  "Врач",
+  "Видеоблогер",
 ];
 const centers = [
-  [256, 213, 94],
-  [255, 211, 93],
-  [256, 226, 98],
-  [256, 199, 92],
-  [256, 188, 94],
-  [253, 163, 99],
+  [256, 140, 70],
+  [256, 146, 66],
+  [284, 237, 80],
+  [256, 108, 65],
+  [256, 141, 59],
+  [256, 82, 54],
+  [232, 168, 69],
+  [256, 106, 66],
+  [256, 85, 44],
+  [256, 105, 43],
 ];
 export function Doll({ p, asset = null }) {
   const i = p.look,
     [x, y, r] = centers[i];
   return (
     <svg
-      viewBox="58 0 396 512"
+      viewBox="56 0 400 512"
       className="doll"
       xmlns="http://www.w3.org/2000/svg"
       aria-label={looks[i]}
@@ -38,7 +46,7 @@ export function Doll({ p, asset = null }) {
         />
       ) : (
         <path
-          transform={"translate(" + x + " " + y + ")"}
+          transform={"translate(" + x + " " + y + ") scale(" + r / 94 + ")"}
           stroke="#08102b"
           strokeWidth="12"
           strokeLinecap="round"

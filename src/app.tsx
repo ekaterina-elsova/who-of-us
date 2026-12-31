@@ -1,5 +1,8 @@
+import { assignTitles } from "./titles.mjs";
+import { SoundPanel, beep } from "./audio";
+import { truthPrompt, yesNoPrompt } from "./truth.mjs";
 import { cleanBank } from "./legacy.mjs";
-import { levels, withPacks } from "./packs.mjs";
+import { levels, withPacks, roundModes, facts } from "./packs.mjs";
 import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { io } from "socket.io-client";
@@ -22,22 +25,6 @@ let session,
   base = location.origin;
 const store = localStorage,
   read = (k, d) => JSON.parse(store.getItem(k) || "null") ?? d;
-const sound = new Audio();
-sound.loop = true;
-sound.volume = 0.18;
-let ctx;
-function beep(f) {
-  if (!ctx || ctx.state !== "running") return;
-  const o = ctx.createOscillator(),
-    g = ctx.createGain();
-  o.connect(g);
-  g.connect(ctx.destination);
-  o.frequency.value = f;
-  g.gain.value = 0.06;
-  g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.22);
-  o.start();
-  o.stop(ctx.currentTime + 0.23);
-}
 function send(a, ok = () => {}) {
   if (!socket.connected) return notify("Нет связи. Дождитесь подключения");
   socket.timeout(7000).emit("action", a, (e, r) => {
@@ -125,22 +112,24 @@ function Help() {
         </li>
         <li>
           В «Да или нет?» угадывайте ответ конкретного игрока. В «Правде или
-          вымысле» ищите ложь. Выберите персонажа и заполните анкету втайне от
-          друзей. Ведущий тоже играет.
+          вымысле» ищите ложь. Выберите персонажа и отвечайте перед каждым
+          раундом втайне от друзей. Ведущий тоже играет.
         </li>
         <li>
-          Когда все готовы, ведущий запускает игру с телефона. До старта можно
-          добавить фото для раунда «Чьё это фото?».
+          Когда все готовы, ведущий запускает игру с телефона. Перед фотораундом
+          каждый выбирает один снимок.
         </li>
         <li>
           На телефоне выберите автора истории, ответ друга или выдумку. В «Кто
-          из нас?» голосуйте за любого игрока без очков.
+          из нас?» можно голосовать за себя. Каждый лидер голосования получает
+          10 очков.
         </li>
         <li>
-          В «Чей ответ?» сопоставьте чужие ответы с именами. За каждую верную
-          пару даётся 100 очков. На этот раунд есть 45–80 секунд, удвоение
-          недоступно. В остальных раундах у вас 30 секунд. Угадали — получаете
-          100 очков. Один раз можно рискнуть и получить 200 или потерять 100.
+          В «Чей ответ?» сопоставьте чужие ответы с именами. За все верные пары
+          даётся 100 очков, за часть — пропорционально числу совпадений. На этот
+          раунд есть 90–160 секунд, удвоение недоступно. В остальных раундах у
+          вас 30 секунд. Угадали — получаете 100 очков. Один раз можно рискнуть
+          и получить 200 или потерять 100.
         </li>
         <li>
           В своём раунде можно отдыхать. Если никто не угадает автора истории
@@ -162,14 +151,19 @@ const initial = {
   adult: [false],
 
   gallery: false,
-  n: 5,
+  n: 4,
   polls: 3,
   winter: false,
 };
+function fixedBank(bank) {
+  return [...bank.filter((t) => t.m !== 3), facts];
+}
 function Settings() {
   const [c, set] = state(config || initial),
     [bank, B] = state(() => {
-      return cleanBank(read("bank", null), defaults);
+      return fixedBank(
+        cleanBank(read("bank", null), defaults, store.bankVersion === "120"),
+      );
     }),
     [edit, E] = state(false),
     [off, O] = state([]),
@@ -181,7 +175,9 @@ function Settings() {
   };
   const error = problem(withPacks(active));
   function save(b) {
+    b = fixedBank(b);
     store.setItem("bank", JSON.stringify(b));
+    store.bankVersion = "120";
     B(b);
   }
   if (edit) return <Editor bank={bank} save={save} close={() => E(false)} />;
@@ -213,17 +209,18 @@ function Settings() {
           {m}
         </label>
       ))}
-      <button
-        className="photoToggle"
-        aria-pressed={c.gallery}
-        onClick={() => patch({ gallery: !c.gallery })}
-      >
-        {c.gallery ? "✓ " : ""}Случайное фото из галереи
-      </button>
+      <label>
+        <input
+          type="checkbox"
+          checked={c.gallery}
+          onChange={(e) => patch({ gallery: e.target.checked })}
+        />
+        Случайное фото из галереи
+      </label>
       {c.gallery && (
         <p>
-          От 3 игроков. Каждый добавит один снимок до старта. Для игры только с
-          фото отключите остальные режимы.
+          От 3 игроков. Каждый добавит один снимок перед фотораундом. Для игры
+          только с фото отключите остальные режимы.
         </p>
       )}
       <h2>Категории</h2>
@@ -266,9 +263,9 @@ function Settings() {
       <button onClick={() => E(true)}>Редактор вопросов · Excel</button>
       {["n", "polls"].map(
         (k, i) =>
-          (i ? c.ms.includes(1) : c.ms.some((m) => m !== 1)) && (
+          (i ? c.ms.includes(1) : c.ms.some((m) => m !== 1 && m !== 3)) && (
             <label key={k}>
-              {i ? "Общих голосований" : "Вопросов на игрока"}
+              {i ? "Общих голосований" : "Раундов с вопросами"}
               <select
                 value={c[k]}
                 onChange={(e) => patch({ [k]: +e.target.value })}
@@ -300,17 +297,11 @@ function Settings() {
         {error ||
           "На четверых примерно " +
             ((c.ms.some((m) => m !== 1)
-              ? Array.from({ length: c.n }, (_, i) =>
-                  c.ms.filter((m) => m !== 1)[
-                    i % c.ms.filter((m) => m !== 1).length
-                  ] === 2
-                    ? 1
-                    : 4,
-                ).reduce((a, b) => a + b, 0)
+              ? roundModes(c).reduce((sum, m) => sum + (m === 2 ? 1 : 4), 0)
               : 0) +
               (c.ms.includes(1) ? c.polls : 0) +
               (c.gallery ? 4 : 0)) +
-            " мин без анкеты и обсуждений"}
+            " мин без ответов и обсуждений"}
       </p>
       <button
         className="hot"
@@ -359,7 +350,7 @@ function Editor({ bank, save, close }) {
           }
         >
           {modes.map((m, j) => (
-            <option value={j} key={m}>
+            <option disabled={j === 3} value={j} key={m}>
               {m}
             </option>
           ))}
@@ -473,28 +464,32 @@ function Editor({ bank, save, close }) {
           </button>
         </article>
       )}
-      {bank.map((t, j) => (
-        <div className="row" key={j}>
-          <input
-            type="checkbox"
-            aria-label="Включить"
-            checked={!t.disabled}
-            onChange={() =>
-              save(
-                bank.map((y, k) =>
-                  k === j ? { ...y, disabled: !y.disabled } : y,
-                ),
-              )
-            }
-          />
-          <button onClick={() => start(j)}>
-            <small>
-              {t.cat} · {modes[t.m]}
-            </small>
-            {t.q}
-          </button>
-        </div>
-      ))}
+      {bank.map((t, j) =>
+        t.m === 3 ? (
+          <p key={j}>Правда или вымысел · {t.q} (фиксированное задание)</p>
+        ) : (
+          <div className="row" key={j}>
+            <input
+              type="checkbox"
+              aria-label="Включить"
+              checked={!t.disabled}
+              onChange={() =>
+                save(
+                  bank.map((y, k) =>
+                    k === j ? { ...y, disabled: !y.disabled } : y,
+                  ),
+                )
+              }
+            />
+            <button onClick={() => start(j)}>
+              <small>
+                {t.cat} · {modes[t.m]}
+              </small>
+              {t.q}
+            </button>
+          </div>
+        ),
+      )}
     </>
   );
 }
@@ -575,7 +570,7 @@ function Profile({ r, code }) {
           )
         }
       >
-        К анкете
+        Войти в лобби
       </button>
       <button
         className="link"
@@ -604,15 +599,34 @@ function Invite({ r }) {
   }, []);
   const link = url + "/?room=" + r.code;
   effect(() => {
-    import("qrcode").then((m) => m.default.toDataURL(link)).then(Q);
+    let active = true;
+    Q("");
+    if (["localhost", "127.0.0.1"].includes(new URL(url).hostname)) return;
+    import("qrcode")
+      .then((m) => m.default.toDataURL(link, { scale: 10, margin: 4 }))
+      .then((data) => {
+        if (active) Q(data);
+      })
+      .catch(() => {
+        if (active)
+          notify("Не удалось создать QR-код. Используйте ссылку на комнату.");
+      });
+    return () => {
+      active = false;
+    };
   }, [link]);
   return (
     <article>
       <small>Код комнаты</small>
       <strong className="code">{r.code}</strong>
-      <details open={display}>
+      {r.display && qr && (
+        <img className="joinQR" src={qr} alt="QR-код входа в комнату" />
+      )}
+      <details>
         <summary>Пригласить друзей</summary>
-        {qr && <img width="155" height="155" src={qr} alt="QR-код входа" />}
+        {!r.display && qr && (
+          <img width="155" height="155" src={qr} alt="QR-код входа" />
+        )}
         {addresses.length > 1 && (
           <select
             aria-label="Адрес сети"
@@ -666,7 +680,7 @@ function Invite({ r }) {
 function Form({ r }) {
   const [i, I] = state(0),
     [a, A] = state(r.answers),
-    [status, S] = state(""),
+    [pending, S] = state(false),
     seq = useRef(0),
     t = r.tasks[i];
   function update(k, v) {
@@ -678,36 +692,31 @@ function Form({ r }) {
         : arr,
     );
     A(b);
-    S("Сохраняем…");
+    S(true);
     let n = ++seq.current;
     clearTimeout(window.draft);
     window.draft = setTimeout(
       () =>
         send(
-          { type: "answers", data: b },
-          () => n === seq.current && S("Сохранено"),
+          { type: "answers", id: r.roundId, data: b },
+          () => n === seq.current && S(false),
         ),
       350,
     );
   }
   effect(() => {
     function retry() {
-      if (status === "Сохраняем…")
-        send({ type: "answers", data: a }, () => S("Сохранено"));
+      if (pending)
+        send({ type: "answers", id: r.roundId, data: a }, () => S(false));
     }
     socket.on("connect", retry);
     return () => socket.off("connect", retry);
-  }, [status, a]);
+  }, [pending, a]);
   effect(() => () => clearTimeout(window.draft), []);
   return (
     <>
-      <small>
-        {r.title} · Вопрос {i + 1} из {a.length}
-      </small>
-      <progress max={a.length} value={i + 1} />
-      <h2>{modes[t.m]}</h2>
       <h1>{t.q}</h1>
-      {t.m === 3 && <p>Напишите два правдивых ответа и один выдуманный.</p>}
+      {t.m === 3 && <p>Напишите два настоящих факта и один выдуманный.</p>}
       {t.m === 2 && (
         <p>
           Все получат этот вопрос. Напишите ответ своими словами, без подписи.
@@ -736,7 +745,7 @@ function Form({ r }) {
               />
             </label>
           ))}
-      <small aria-live="polite">{status}</small>
+
       {i > 0 && <button onClick={() => I(i - 1)}>Назад</button>}
       <button
         className="hot"
@@ -744,7 +753,7 @@ function Form({ r }) {
         onClick={() => {
           if (i < a.length - 1) return I(i + 1);
           clearTimeout(window.draft);
-          send({ type: "answers", data: a, ready: true });
+          send({ type: "answers", id: r.roundId, data: a, ready: true });
         }}
       >
         {i === a.length - 1 ? "Я готов" : "Дальше"}
@@ -762,8 +771,8 @@ function Board({ r }) {
             <Doll p={p} />
             <b>{p.name}</b>
             <small>
-              {r.phase === "lobby"
-                ? p.ready
+              {r.phase === "lobby" || r.phase === "collect"
+                ? r.phase === "lobby" || p.ready
                   ? "✓ Готов"
                   : "Заполняет"
                 : p.score + " очк."}
@@ -785,28 +794,22 @@ function Board({ r }) {
   );
 }
 function Lobby({ r }) {
+  if (r.ghost) return <Profile code={r.code} />;
+
   const me = r.players.find((p) => p.id === r.me);
   if (!display && !me) return <Profile r={r} />;
-  if (me && r.gallery && !r.snap)
-    return (
-      <>
-        <h1>Чьё это фото?</h1>
-        <Gallery r={r} send={send} notify={notify} />
-      </>
-    );
-  if (me && !me.ready) return <Form r={r} />;
   const pair = r.pair && r.players.length === 2,
-    can =
-      r.players.length >= (r.gallery ? 3 : 2) &&
-      r.players.every((p) => p.ready) &&
-      !(pair && r.only);
+    can = r.players.length >= (r.gallery ? 3 : 2) && !(pair && r.only);
   return (
     <>
       <h1>{r.title}</h1>
       {r.display && (
-        <p>Сканируйте QR-код телефоном. Первый игрок станет ведущим.</p>
+        <p>
+          Подключитесь к той же сети Wi-Fi и наведите камеру на QR-код. Первый
+          игрок станет ведущим.
+        </p>
       )}
-      {r.me && r.gallery && <Gallery r={r} send={send} notify={notify} />}
+
       <Invite r={r} />
       <h2>
         Готовы {r.players.filter((p) => p.ready).length} из {r.players.length}
@@ -842,12 +845,277 @@ function Lobby({ r }) {
       ) : (
         <p>Ждём, когда ведущий запустит игру</p>
       )}
-      {r.tasks?.length > 0 && (
-        <button onClick={() => send({ type: "answers", data: r.answers })}>
-          Изменить ответы
-        </button>
+    </>
+  );
+}
+
+const modeName = (m) => (m === 5 ? "Чьё это фото?" : modes[m]);
+function Collect({ r }) {
+  const me = r.players.find((p) => p.id === r.me);
+  return (
+    <>
+      {me && r.gallery && <Gallery r={r} send={send} notify={notify} />}
+      {me && !r.gallery && !me.ready ? (
+        <Form r={r} />
+      ) : (
+        <>
+          <h1>
+            {me?.ready
+              ? "Ждём остальных"
+              : r.gallery
+                ? "Выберите фото на телефоне"
+                : "Ответьте на телефоне"}
+          </h1>
+          <p>
+            Готовы {r.players.filter((p) => p.ready).length} из{" "}
+            {r.players.length}
+          </p>
+          <Board r={r} />
+          {me?.ready && !r.gallery && (
+            <button
+              onClick={() =>
+                send({ type: "answers", id: r.roundId, data: r.answers })
+              }
+            >
+              Изменить ответ
+            </button>
+          )}
+        </>
       )}
     </>
+  );
+}
+const intros = [
+  ["✎", "Угадайте, чья это история", "#df99ff"],
+  ["◎", "Кому подходит описание?", "#ffe062"],
+  ["⇄", "Соедините ответы с персонажами", "#5fe2ff"],
+  ["◐", "Две правды, один вымысел", "#ff757f"],
+  ["✓ ×", "Угадайте ответ каждого игрока", "#ccff34"],
+  ["▣", "Узнайте владельца снимка", "#ff89cd"],
+];
+function ModeBadge({ mode }) {
+  const art = [
+    <>
+      <path d="M47 22Q27 8 4 16v50q23-8 43 6 20-14 43-6V16q-23-8-43 6v50" />
+      <path d="M15 29l21 4m-21 9 21 4m23-13 20-4m-20 17 20-4" />
+    </>,
+    <>
+      <ellipse cx="46" cy="65" rx="39" ry="9" />
+      <path d="M38 5h16l8 13H30zM30 22 10 60m52-38 20 38" />
+      <circle cx="46" cy="39" r="8" />
+      <path d="M34 61q12-23 24 0" />
+    </>,
+    <>
+      <rect x="4" y="12" width="31" height="43" rx="5" />
+      <rect x="60" y="25" width="31" height="43" rx="5" />
+      <path d="M44 16h26l-8-8m-11 55H25l8 8M12 26h15M12 36h9" />
+      <circle cx="76" cy="40" r="6" />
+      <path d="M67 59q9-19 18 0" />
+    </>,
+    <>
+      <path d="M4 13Q25 23 48 11V33Q46 56 26 61Q5 56 4 33ZM49 31Q68 39 91 24V46Q88 67 70 73Q55 70 47 55" />
+      <path d="M14 30h5m14 0h5M17 42q9 12 18 0m24 3h4m13 0h4m-19 16q8-11 16 0" />
+    </>,
+    <>
+      <path d="m3 39 15 15 25-35" strokeWidth="10" />
+      <path d="m58 23 32 32m0-32L58 55" stroke="#ff6588" strokeWidth="9" />
+    </>,
+    <>
+      <path d="M5 22h21l8-12h25l8 12h22v47H5Z" />
+      <circle cx="47" cy="45" r="16" />
+      <path d="M74 32h6" />
+    </>,
+  ];
+  return (
+    <svg
+      viewBox="0 0 96 82"
+      className="badge"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {art[mode]}
+    </svg>
+  );
+}
+function Advance({ r, children }) {
+  const [ready, set] = state(!r.cue);
+  effect(() => {
+    if (!r.cue) return;
+    const ms = r.cue.at + r.cue.length - Date.now() - offset;
+    const timer = setTimeout(() => set(true), Math.max(0, ms));
+    return () => clearTimeout(timer);
+  }, [r.cue?.id]);
+  return (
+    <button
+      className={ready ? "hot" : "link"}
+      onClick={() => send({ type: "next", id: r.roundId })}
+    >
+      {ready ? children : "Пропустить и продолжить"}
+    </button>
+  );
+}
+function Show({ r }) {
+  const c = r.cue;
+  const [time, set] = state(() => Date.now() + offset - c.at);
+  effect(() => {
+    window.scrollTo(0, 0);
+    const timer = setInterval(() => set(Date.now() + offset - c.at), 80);
+    return () => clearInterval(timer);
+  }, []);
+  const mode = r.stages[r.stage],
+    finale = c.kind === "finale";
+  const [, hint, color] = intros[mode] || [
+    "★",
+    "Пора узнать результат",
+    "#ffd876",
+  ];
+  const places = Math.min(3, new Set(r.players.map((p) => p.score)).size);
+  const step = time >= c.winner ? 3 : time >= c.podium + 1650 ? 2 : 1;
+  return (
+    <div className="show" style={{ "--accent": color }}>
+      {finale && time >= c.podium + (3 - places) * 1650 ? (
+        <Podium r={r} step={step} />
+      ) : (
+        <section className="splash" key={time < c.card ? "open" : "mode"}>
+          <div className="orbit" aria-hidden="true" />
+          {finale ? (
+            <>
+              <strong>★</strong>
+              <h1>Финал</h1>
+              <p>Кто знает друзей лучше всех?</p>
+            </>
+          ) : time < c.card ? (
+            <>
+              <small>{r.title}</small>
+              <h1>Кто из нас?</h1>
+              <div className="cast">
+                {r.players.map((p, i) => (
+                  <div
+                    key={p.id}
+                    style={{ animationDelay: 0.4 + i * 0.16 + "s" }}
+                  >
+                    <Doll p={p} />
+                    <b>{p.name}</b>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <small>
+                Раунд {String(r.stage + 1).padStart(2, "0")} /{" "}
+                {String(r.stages.length).padStart(2, "0")}
+              </small>
+              <ModeBadge mode={mode} />
+              <h1>{modeName(mode)}</h1>
+              <p>{hint}</p>
+            </>
+          )}
+        </section>
+      )}
+      <div className="showTime">
+        <div style={{ width: Math.min(100, (time / c.length) * 100) + "%" }} />
+      </div>
+      {r.host && (
+        <button
+          className="link"
+          onClick={() => send({ type: "skip", id: r.roundId })}
+        >
+          Пропустить заставку
+        </button>
+      )}
+    </div>
+  );
+}
+function Summary({ r }) {
+  const [progress, setProgress] = state(0);
+  effect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+  effect(() => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setProgress(1);
+      return;
+    }
+    const start =
+      performance.now() - (r.cue ? Date.now() + offset - r.cue.at : 0);
+    let frame;
+    function tick(now) {
+      const t = Math.max(
+        0,
+        Math.min(
+          1,
+          (now - start - 500) / Math.min(3400, (r.cue?.length || 3950) * 0.71),
+        ),
+      );
+      setProgress(1 - (1 - t) ** 3);
+      if (t < 1) frame = requestAnimationFrame(tick);
+    }
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const next = r.stages[r.stage + 1];
+  const old = [...r.players].sort((a, b) => r.before[b.id] - r.before[a.id]);
+  const ranked = [...r.players].sort((a, b) => b.score - a.score);
+  return (
+    <section
+      className="standings"
+      style={{ "--accent": intros[r.stages[r.stage]][2] }}
+    >
+      <small>Раунд завершён</small>
+      <h1>Таблица лидеров</h1>
+      {ranked.map((p, i) => {
+        const start = r.before[p.id],
+          diff = p.score - start;
+        const place = ranked.findIndex((x) => x.score === p.score) + 1;
+        const from = old.findIndex((x) => r.before[x.id] === start) + 1;
+        return (
+          <div
+            key={p.id}
+            className={
+              "standing " + (place === 1 && progress >= 0.99 ? "first" : "")
+            }
+            style={{
+              transform:
+                "translateY(" +
+                (old.indexOf(p) - i) * (1 - progress) * 100 +
+                "%)",
+            }}
+          >
+            <strong>{progress < 0.5 ? from : place}</strong>
+            <Doll p={p} />
+            <b>
+              {p.name}{" "}
+              {progress >= 0.99 && from !== place && (
+                <em>
+                  {from > place ? "↑" : "↓"}
+                  {Math.abs(from - place)}
+                </em>
+              )}
+            </b>
+            <div>
+              <strong>{Math.round(start + diff * progress)}</strong>
+              <small className={diff < 0 ? "loss" : ""}>
+                {diff > 0 ? "+" : ""}
+                {diff} очк.
+              </small>
+            </div>
+          </div>
+        );
+      })}
+      <p>
+        {next == null ? "Все раунды сыграны" : "Дальше — " + modeName(next)}
+      </p>
+      {r.host ? (
+        <Advance r={r}>{next == null ? "К итогам" : "Следующий раунд"}</Advance>
+      ) : (
+        <small>Ждём ведущего</small>
+      )}
+    </section>
   );
 }
 function Clock({ until }) {
@@ -858,9 +1126,9 @@ function Clock({ until }) {
   }, []);
   const n = Math.max(0, Math.ceil((until - offset - now) / 1000));
   effect(() => {
-    if (n <= 3) beep(540);
+    if (n > 0 && n <= 10) beep(n <= 3 ? 880 : 620, 0.15);
   }, [n]);
-  return <b className="clock">{n} с</b>;
+  return <b className={n <= 10 ? "clock urgent" : "clock"}>{n} с</b>;
 }
 function Round({ r }) {
   const [double, D] = state(false),
@@ -877,21 +1145,18 @@ function Round({ r }) {
     <>
       <div className="row">
         <small>
-          Раунд {r.index} / {r.total}
+          {r.stages ? "Голосование" : "Раунд"} {r.index} / {r.total}
         </small>
         {live && <Clock until={t.until} />}
       </div>
       <article>
-        <small>
-          {t.snap ? "Фотораунд" : modes[t.m]}{" "}
-          {t.author && t.m >= 2 && "· " + name(t.author)}
-        </small>
-        {live && (
+        {!t.match && <small>{t.snap ? "Фотораунд" : modes[t.m]} </small>}
+        {live && (t.m !== 4 || t.mine || t.chosen) && (
           <h1 className="instruction">
             {t.match
               ? t.chosen
                 ? "Ответы приняты"
-                : "Сопоставьте ответы с именами"
+                : "Соедините ответы с персонажами"
               : t.mine
                 ? "Это ваш раунд. Ждите ответов друзей"
                 : t.chosen
@@ -900,14 +1165,21 @@ function Round({ r }) {
                     ? "Выберите, из чьей галереи этот снимок"
                     : [
                         "Выберите автора истории",
-                        "Проголосуйте за одного из игроков",
+                        "Выберите игрока. Можно голосовать за себя",
                         "Угадайте ответ игрока " + name(t.author),
-                        "Проголосуйте за неправду",
-                        "Как отвечает " + name(t.author) + " — да или нет?",
+                        "Выберите вымысел",
                       ][t.m]}
           </h1>
         )}
-        {!t.snap && <h2 className="prompt">{t.q}</h2>}
+        {!t.snap && (
+          <h2 className="prompt">
+            {t.m === 3
+              ? truthPrompt(t.q, name(t.author))
+              : t.m === 4
+                ? yesNoPrompt(t.q, name(t.author))
+                : t.q}
+          </h2>
+        )}
         {t.snap && (
           <img className="snap" src={t.snap} alt="Угадайте автора снимка" />
         )}
@@ -922,7 +1194,7 @@ function Round({ r }) {
               {double ? "✓ Ставка ×2 · отменить" : "Удвоить очки ×2"}
             </button>
           )}
-          {live && (
+          {live && t.m !== 0 && (
             <p>
               {t.chosen
                 ? "Голос принят. "
@@ -945,6 +1217,7 @@ function Round({ r }) {
           )}
           <div className={t.m < 2 ? "players" : ""}>
             {t.options.map((o) => {
+              if (live && t.m === 0 && o === r.me) return null;
               const win =
                 !live &&
                 (t.m === 1
@@ -964,6 +1237,7 @@ function Round({ r }) {
                   <span>
                     {win ? "★ " : ""}
                     {t.m < 2 ? name(o) : o}
+                    {win && t.m === 1 && " +10 очк."}
                   </span>
                   {!live && (
                     <small>
@@ -1004,30 +1278,78 @@ function Round({ r }) {
             </p>
           )}
           {r.host && (
-            <button
-              className="hot"
-              onClick={() => send({ type: "next", id: t.id })}
-            >
-              {r.index === r.total ? "К итогам" : "Дальше"}
-            </button>
+            <Advance r={r}>
+              {r.index === r.total
+                ? r.stages
+                  ? "К таблице лидеров"
+                  : "К итогам"
+                : "Дальше"}
+            </Advance>
           )}
-          <Board r={r} />
         </>
-      )}
-      {!!r.me && (
-        <div className="row">
-          {["🔥", "😂", "❤️", "👏"].map((icon) => (
-            <button key={icon} onClick={() => send({ type: "react", icon })}>
-              {icon}
-            </button>
-          ))}
-        </div>
       )}
     </>
   );
 }
+function Recap({ r }) {
+  const { card, index, total } = r;
+  const author = r.players.find((p) => p.id === card.author);
+  effect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+  return (
+    <section className="recap">
+      <small>
+        {card.snap ? "Фото" : "История"} {index} из {total}
+      </small>
+      <article>
+        {card.snap ? (
+          <img
+            className="snap"
+            src={card.snap}
+            alt={"Фото игрока " + author.name}
+          />
+        ) : (
+          <>
+            <p>{card.q}</p>
+            <h2>«{card.story}»</h2>
+          </>
+        )}
+        <div className="owner">
+          <Doll p={author} />
+          <h1>{author.name}</h1>
+        </div>
+      </article>
+      <h2>
+        {card.hits.length
+          ? "Угадали"
+          : card.bonus
+            ? "Никто не угадал · автору +100"
+            : "Нет верных ответов"}
+      </h2>
+      <div className="guessed">
+        {r.players
+          .filter((p) => card.hits.includes(p.id))
+          .map((p) => (
+            <div key={p.id}>
+              <Doll p={p} />
+              <b>{p.name}</b>
+            </div>
+          ))}
+      </div>
+      {r.host && (
+        <Advance r={r}>
+          {index === total
+            ? "К таблице лидеров"
+            : card.snap
+              ? "Следующее фото"
+              : "Следующая история"}
+        </Advance>
+      )}
+    </section>
+  );
+}
 function Final({ r, go }) {
-  const titles = ["Лучший детектив", "Самый загадочный", "Любимчик компании"];
   const stats = r.players.map((p) => {
     const votes = r.history.filter(
       (t) => t.m !== 1 && t.author !== p.id && t.votes[p.id],
@@ -1056,19 +1378,13 @@ function Final({ r, go }) {
       ],
     };
   });
-  const awards = titles
-    .map((title, i) => {
-      const max = Math.max(...stats.map((s) => s.counts[i]));
-      return max
-        ? title +
-            " — " +
-            stats
-              .filter((s) => s.counts[i] === max)
-              .map((s) => s.name)
-              .join(", ")
-        : "";
-    })
-    .filter(Boolean);
+  for (const p of stats) {
+    p.place = 1 + stats.filter((x) => x.score > p.score).length;
+    p.accuracy = p.num ? Math.round((p.counts[0] * 100) / p.num) + "%" : "—";
+  }
+  assignTitles(stats, r.history);
+  const personal = stats.find((p) => p.id === r.me);
+  const awards = stats.map((p) => p.title + " — " + p.name);
   async function download(pdf) {
     try {
       await (await import("./export")).album(r, stats, awards, pdf);
@@ -1079,23 +1395,43 @@ function Final({ r, go }) {
   return (
     <>
       <Podium r={r} />
+      {personal && (
+        <article className="personal">
+          <h2>{personal.name}</h2>
+          <b>{personal.title}</b>
+          <p>
+            {personal.place} место · {personal.score} очк.
+          </p>
+          <p>Угадано {personal.accuracy}</p>
+        </article>
+      )}
       <details>
         <summary>Все результаты</summary>
         <Board r={r} />
       </details>
-      {awards.map((a) => (
-        <h2 key={a}>{a}</h2>
-      ))}
+      <section className="titles">
+        <h2>Титулы вечеринки</h2>
+        {stats.map((p) => (
+          <div key={p.id}>
+            <Doll p={p} />
+            <div>
+              <b>{p.name}</b>
+              <br />
+              {p.title}
+            </div>
+          </div>
+        ))}
+      </section>
       {!!r.me && (
         <>
-          <p>Скачать до {new Date(r.end + 86400000).toLocaleString("ru")}</p>
+          <p>
+            Скачать до возврата в лобби или до{" "}
+            {new Date(r.end + 86400000).toLocaleString("ru")}
+          </p>
           <button className="hot" onClick={() => download(true)}>
             Альбом PDF
           </button>
           <button onClick={() => download(false)}>Моя карточка PNG</button>
-          {r.host && (
-            <button onClick={() => go("settings")}>Сыграть ещё</button>
-          )}
         </>
       )}
     </>
@@ -1165,7 +1501,7 @@ function App() {
     } else if (code && socket.connected) lookup(code, go);
   }, []);
   effect(() => {
-    if (r) beep(r.phase === "done" ? 980 : r.phase === "reveal" ? 810 : 420);
+    if (r?.display && r.phase === "reveal") beep(810, 0.035);
   }, [r?.phase, r?.players.length]);
   return (
     <div
@@ -1180,7 +1516,7 @@ function App() {
           {v.x}
         </div>
       ))}
-      <SoundPanel />
+      <SoundPanel r={r} offset={offset} />
       {r && (
         <header className="roomcode">
           Код {r.code} ·{" "}
@@ -1193,7 +1529,7 @@ function App() {
                 : r.players.find((p) => p.id === r.me)?.name}
         </header>
       )}
-      {(r || page !== "home") && (
+      {r?.phase !== "show" && (r || page !== "home") && (
         <a href="/" className="back">
           ‹ На главную
         </a>
@@ -1201,17 +1537,67 @@ function App() {
       {r ? (
         <>
           {" "}
+          {r.phase !== "show" &&
+            r.phase !== "lobby" &&
+            (r.display || r.host) && (
+              <button
+                className="link"
+                onClick={() => {
+                  if (
+                    confirm(
+                      r.phase === "done"
+                        ? "Вернуть всех в лобби? Скачайте альбом заранее. Результаты этой партии будут удалены."
+                        : "Прервать партию для всех и вернуться в лобби? Ответы и очки сбросятся.",
+                    )
+                  )
+                    send({ type: "lobby", id: r.roundId });
+                }}
+              >
+                Вернуть всех в лобби
+              </button>
+            )}
           {r.claim && r.me && (
             <button onClick={() => send({ type: "claim" })}>
               Стать ведущим
             </button>
           )}
-          {r.phase === "lobby" ? (
+          {r.stages && r.phase !== "done" && r.phase !== "show" && (
+            <h2 className="stageTitle">
+              Раунд {r.stage + 1} / {r.stages.length} ·{" "}
+              {modeName(r.stages[r.stage])}
+            </h2>
+          )}
+          {r.phase === "sealed" ? (
+            <article>
+              <h2>Голоса приняты</h2>
+              <p>Авторов покажем в конце раунда</p>
+            </article>
+          ) : r.phase === "recap" ? (
+            <Recap key={r.roundId} r={r} />
+          ) : r.phase === "show" ? (
+            <Show key={r.roundId} r={r} />
+          ) : r.phase === "collect" ? (
+            <Collect key={r.roundId} r={r} />
+          ) : r.phase === "summary" ? (
+            <Summary key={r.roundId} r={r} />
+          ) : r.phase === "lobby" ? (
             <Lobby r={r} />
           ) : r.phase === "done" ? (
             <Final r={r} go={go} />
           ) : (
             <Round key={r.t.id} r={r} />
+          )}
+          {r.phase !== "done" && r.phase !== "show" && !!r.me && (
+            <div className="row">
+              {["🔥", "😂", "❤️", "👏"].map((icon) => (
+                <button
+                  key={icon}
+                  onClick={() => send({ type: "react", icon })}
+                >
+                  {icon}
+                </button>
+              ))}
+            </div>
           )}
         </>
       ) : display ? (
@@ -1232,69 +1618,10 @@ function App() {
   );
 }
 createRoot(document.querySelector("#root")).render(<App />);
-function SoundPanel() {
-  const [music, M] = state(store.music !== "off"),
-    [fx, F] = state(store.fx !== "off");
-  effect(() => {
-    function unlock() {
-      if (music && sound.paused) {
-        if (!sound.src) sound.src = "/party.mp3";
-        sound.play().catch(() => {});
-      }
-      if (fx && !ctx) {
-        ctx = new AudioContext();
-        beep(640);
-      }
-      if (fx && ctx?.state === "suspended") ctx.resume();
-    }
-    if (!music) sound.pause();
-    if (!fx && ctx) {
-      ctx.close();
-      ctx = null;
-    }
-    if (navigator.userActivation?.hasBeenActive) unlock();
-    document.addEventListener("click", unlock, true);
-    document.addEventListener("keydown", unlock, true);
-    return () => {
-      document.removeEventListener("click", unlock, true);
-      document.removeEventListener("keydown", unlock, true);
-    };
-  }, [music, fx]);
-  return (
-    <div className="audio">
-      <button
-        aria-pressed={music}
-        onClick={() => {
-          store.music = music ? "off" : "on";
-          M(!music);
-        }}
-      >
-        ♫ Музыка
-      </button>
-      <button
-        aria-pressed={fx}
-        onClick={() => {
-          store.fx = fx ? "off" : "on";
-          F(!fx);
-        }}
-      >
-        ◖ Звуки
-      </button>
-    </div>
-  );
-}
-function Podium({ r }) {
-  const scored = r.history.some((t) => t.m !== 1);
+function Podium({ r, step = 3 }) {
   const ranked = r.players.map((p) => ({
     ...p,
-    points: scored
-      ? p.score
-      : r.history.reduce(
-          (sum, t) =>
-            sum +
-            Object.values(t.votes).filter((v) => v.choice === p.id).length,
-          0,
-        ),
+    points: p.score,
   }));
   const points = [...new Set(ranked.map((p) => p.points))].sort(
     (a, b) => b - a,
@@ -1302,24 +1629,30 @@ function Podium({ r }) {
   const winners = ranked.filter((p) => p.points === points[0]);
   return (
     <section className="ceremony">
-      <div className="confetti" aria-hidden="true">
-        {Array.from({ length: 60 }, (_, i) => (
-          <i
-            key={i}
-            style={{
-              left: ((i * 37) % 100) + "%",
-              animationDelay: -(i % 17) * 0.28 + "s",
-              background: ["#caff03", "#fff", "#56d8ff", "#ff69df", "#ffd059"][
-                i % 5
-              ],
-            }}
-          />
-        ))}
-      </div>
+      {step === 3 && (
+        <div className="confetti" aria-hidden="true">
+          {Array.from({ length: 60 }, (_, i) => (
+            <i
+              key={i}
+              style={{
+                left: ((i * 37) % 100) + "%",
+                animationDelay: -(i % 17) * 0.28 + "s",
+                background: [
+                  "#caff03",
+                  "#fff",
+                  "#56d8ff",
+                  "#ff69df",
+                  "#ffd059",
+                ][i % 5],
+              }}
+            />
+          ))}
+        </div>
+      )}
       <small>{r.title} · Финал</small>
       <h1>
-        {!scored
-          ? "Выбор компании"
+        {step < 3
+          ? "Награждение"
           : winners.length > 1
             ? "Победители"
             : "Победитель"}
@@ -1327,34 +1660,35 @@ function Podium({ r }) {
       <div className="podium">
         {[1, 0, 2].map((n) => (
           <div key={n} className={"rank rank" + n}>
-            {points[n] !== undefined && (
-              <>
-                {n === 0 && (
-                  <svg viewBox="0 0 100 60" width="62" aria-hidden="true">
-                    <path
-                      fill="#ffe169"
-                      stroke="#fff9bf"
-                      strokeWidth="3"
-                      d="M12 43 4 9 31 26 50 3 69 26 96 9 88 43ZM13 51H87V57H13Z"
-                    />
-                  </svg>
-                )}
-                <div className="champions">
-                  {ranked
-                    .filter((p) => p.points === points[n])
-                    .map((p) => (
-                      <div key={p.id}>
-                        <Doll p={p} />
-                        <b>{p.name}</b>
-                      </div>
-                    ))}
-                </div>
-                <div className="plinth">
-                  <strong>{n + 1}</strong>
-                  {points[n]} {scored ? "очк." : "гол."}
-                </div>
-              </>
-            )}
+            {points[n] !== undefined &&
+              (step === 3 || n >= Math.min(3, points.length) - step) && (
+                <>
+                  {n === 0 && (
+                    <svg viewBox="0 0 100 60" width="62" aria-hidden="true">
+                      <path
+                        fill="#ffe169"
+                        stroke="#fff9bf"
+                        strokeWidth="3"
+                        d="M12 43 4 9 31 26 50 3 69 26 96 9 88 43ZM13 51H87V57H13Z"
+                      />
+                    </svg>
+                  )}
+                  <div className="champions">
+                    {ranked
+                      .filter((p) => p.points === points[n])
+                      .map((p) => (
+                        <div key={p.id}>
+                          <Doll p={p} />
+                          <b>{p.name}</b>
+                        </div>
+                      ))}
+                  </div>
+                  <div className="plinth">
+                    <strong>{n + 1}</strong>
+                    {points[n]} очк.
+                  </div>
+                </>
+              )}
           </div>
         ))}
       </div>
@@ -1369,7 +1703,46 @@ function Matching({ r }) {
     t.options.map((_, i) => (i === t.ownIndex ? me : "")),
   );
   const names = (id) => players.find((p) => p.id === id)?.name;
-  const ids = t.chosen || draft;
+  const ids = live ? t.chosen || draft : t.owners;
+  const editable = live && !!me && !t.chosen;
+  const [selected, select] = state(null);
+  const grid = useRef(null);
+  const [centers, measure] = state([]);
+  React.useLayoutEffect(() => {
+    const box = grid.current;
+    function resize() {
+      measure(
+        Array.from(
+          box.querySelectorAll(".pair"),
+          (el: HTMLElement) => el.offsetTop + el.offsetHeight / 2,
+        ),
+      );
+    }
+    const observer = new ResizeObserver(resize);
+    box.querySelectorAll(".pair").forEach((el) => observer.observe(el));
+    resize();
+    return () => observer.disconnect();
+  }, []);
+  const colors = [
+    "#56eaff",
+    "#ff9fdb",
+    "#ffcb54",
+    "#82ffa1",
+    "#c5acff",
+    "#ff9069",
+    "#e2ff37",
+    "#95baff",
+  ];
+  const color = (i) => (i >= 0 && ids[i] ? colors[i] : undefined);
+  function choose(side, value) {
+    if (!editable) return;
+    if (selected && selected.side !== side) {
+      const index = side === "answer" ? value : selected.value;
+      const player = side === "player" ? value : selected.value;
+      pick(index, player);
+      select(null);
+    } else select(selected?.value === value ? null : { side, value });
+  }
   function pick(i, id) {
     const next = [...draft],
       old = next.indexOf(id);
@@ -1385,43 +1758,83 @@ function Matching({ r }) {
           {me && !t.chosen && " · Ваш ответ уже отмечен"}
         </p>
       )}
-      <div className="matchgrid">
-        {t.options.map((text, i) => (
-          <div className="pair" key={i}>
-            <span>
-              {i + 1}. {text}
-            </span>
-            {!live ? (
-              <b>{names(t.owners[i])}</b>
-            ) : (
-              me &&
-              (t.chosen || i === t.ownIndex ? (
-                <b>
-                  {names(ids[i])}
-                  {i === t.ownIndex ? " · вы" : ""}
-                </b>
-              ) : (
-                <select
-                  aria-label={"Автор ответа " + (i + 1)}
-                  value={draft[i]}
-                  onChange={(e) => pick(i, e.target.value)}
-                >
-                  <option value="">Кто это написал?</option>
-                  {players
-                    .filter((p) => p.id !== me)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                        {draft.includes(p.id) && draft[i] !== p.id
-                          ? " · поменять"
-                          : ""}
-                      </option>
-                    ))}
-                </select>
-              ))
-            )}
-          </div>
-        ))}
+      {editable && (
+        <small aria-live="polite">
+          {!selected
+            ? draft.includes("")
+              ? "Нажмите на ответ и на персонажа"
+              : "Пары готовы. Чтобы поменять их, выберите новую пару"
+            : selected.side === "answer"
+              ? "Теперь выберите персонажа справа"
+              : "Теперь выберите ответ слева"}
+        </small>
+      )}
+      <div className="matchgrid" ref={grid}>
+        <svg className="threads" aria-hidden="true">
+          {ids.map((id, i) => {
+            const j = players.findIndex((p) => p.id === id);
+            if (centers[i] == null || centers[j] == null) return null;
+            return (
+              <svg
+                key={i}
+                width="100%"
+                y={Math.min(centers[i], centers[j]) - 4}
+                height={Math.abs(centers[i] - centers[j]) + 8}
+                viewBox={"0 0 100 " + (Math.abs(centers[i] - centers[j]) + 8)}
+                preserveAspectRatio="none"
+              >
+                <path
+                  d={
+                    "M0 " +
+                    (4 + Math.max(0, centers[i] - centers[j])) +
+                    " C50 " +
+                    (4 + Math.max(0, centers[i] - centers[j])) +
+                    " 50 " +
+                    (4 + Math.max(0, centers[j] - centers[i])) +
+                    " 100 " +
+                    (4 + Math.max(0, centers[j] - centers[i]))
+                  }
+                  stroke={color(i)}
+                  strokeWidth="3"
+                  vectorEffect="non-scaling-stroke"
+                  fill="none"
+                />
+              </svg>
+            );
+          })}
+        </svg>
+        {t.options.map((text, i) => {
+          const p = players[i],
+            j = ids.indexOf(p.id);
+          return (
+            <React.Fragment key={i}>
+              <button
+                className="pair"
+                style={{ "--thread": color(i) }}
+                disabled={!editable || i === t.ownIndex}
+                aria-pressed={editable && selected?.value === i}
+                onClick={() => choose("answer", i)}
+              >
+                <b>{i + 1}</b>
+                <span>{text}</span>
+              </button>
+              <button
+                className="partner"
+                style={{ "--thread": color(j) }}
+                disabled={!editable || p.id === me}
+                aria-pressed={editable && selected?.value === p.id}
+                onClick={() => choose("player", p.id)}
+              >
+                {j >= 0 && <b>{j + 1}</b>}
+                <Doll p={p} />
+                <span>
+                  {p.name}
+                  {me === p.id ? " · вы" : ""}
+                </span>
+              </button>
+            </React.Fragment>
+          );
+        })}
       </div>
       {live && me && !t.chosen && (
         <button

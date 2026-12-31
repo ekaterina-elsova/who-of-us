@@ -18,6 +18,15 @@ function build(rows, cat, tier) {
   );
 }
 export const standard = [...build(friends, "Для друзей")];
+export const facts = standard.find((t) => t.m === 3);
+export function roundModes(c) {
+  const modes = c.ms.filter((m) => m !== 1);
+  const repeat = modes.filter((m) => m !== 3);
+  const plan = modes.slice();
+  while (repeat.length && plan.length < c.n)
+    plan.push(repeat[(plan.length - modes.length) % repeat.length]);
+  return plan;
+}
 export const extra = [build(adult, levels[0], 0)];
 export function withPacks(c) {
   if (!Array.isArray(c.bank)) return c;
@@ -25,11 +34,14 @@ export function withPacks(c) {
   return {
     ...c,
     bank: [
-      ...c.bank.map((x) => ({
-        ...x,
-        tier: undefined,
-        ...(x.m === 2 ? { common: true, options: [] } : {}),
-      })),
+      ...(c.ms?.includes(3) || c.bank.some((t) => t.m === 3) ? [facts] : []),
+      ...c.bank
+        .filter((x) => x?.m !== 3)
+        .map((x) => ({
+          ...x,
+          tier: undefined,
+          ...(x.m === 2 ? { common: true, options: [] } : {}),
+        })),
       ...extra.flatMap((p, k) => (enabled[k] === true ? p : [])),
     ],
   };

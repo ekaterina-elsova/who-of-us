@@ -40,9 +40,25 @@ function fingerprint(q) {
   for (const c of q) h = (Math.imul(31, h) + c.codePointAt(0)) >>> 0;
   return h;
 }
-export function cleanBank(bank, defaults) {
+export function cleanBank(bank, defaults, updated = false) {
   if (!bank) return defaults;
   const kept = bank.filter((t) => !retired.has(fingerprint(t.q)));
-  if (kept.length === bank.length) return bank;
+  if (kept.length === bank.length) {
+    if (updated || !bank.some((t) => t.cat === "Для друзей")) return bank;
+    const previous = [3, 7, 8, 6, 7],
+      seen = [0, 0, 0, 0, 0];
+    const key = (q) =>
+      q
+        .toLowerCase()
+        .replaceAll("ё", "е")
+        .replace(/[^а-яa-z0-9]/g, "");
+    const existing = new Set(bank.map((t) => key(t.q)));
+    return [
+      ...bank,
+      ...defaults.filter(
+        (t) => seen[t.m]++ >= previous[t.m] && !existing.has(key(t.q)),
+      ),
+    ];
+  }
   return [...kept, ...defaults.filter((t) => !kept.some((x) => x.q === t.q))];
 }
